@@ -306,7 +306,12 @@ pub unsafe extern "C" fn erl_raster_view_draw(
     };
 
     let region = Rect::new(source_x, source_y, source_width, source_height);
-    let destination = Rect::new(destination_x, destination_y, destination_width, destination_height);
+    let destination = Rect::new(
+        destination_x,
+        destination_y,
+        destination_width,
+        destination_height,
+    );
     match handle
         .presenter
         .draw(region, destination, filter, channels(background))
@@ -387,4 +392,3 @@ pub unsafe extern "C" fn erl_raster_view_source_size(
     }
     1
 }
-

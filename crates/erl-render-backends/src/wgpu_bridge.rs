@@ -608,13 +608,8 @@ impl WgpuBridge {
         let resample_layout = storage_pipeline_layout(&device, LABEL, &[true, false]);
         let blur_layout = storage_pipeline_layout(&device, LABEL, &[true, true]);
 
-        let glyph_pipeline = build_pipeline(
-            &device,
-            "erl-raster glyphs",
-            PRELUDE,
-            GLYPHS,
-            &glyph_layout,
-        );
+        let glyph_pipeline =
+            build_pipeline(&device, "erl-raster glyphs", PRELUDE, GLYPHS, &glyph_layout);
         let resample_pipeline = build_pipeline(
             &device,
             "erl-raster resample",
@@ -771,7 +766,8 @@ impl GpuSurfaceBridge for WgpuBridge {
                     if *spans == 0 {
                         continue;
                     }
-                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+                    let mut pass =
+                        encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
                     pass.set_pipeline(&self.glyph_pipeline);
                     pass.set_bind_group(0, bind_group, &[]);
                     pass.dispatch_workgroups(*spans, 1, 1);
@@ -783,10 +779,15 @@ impl GpuSurfaceBridge for WgpuBridge {
                     if region.width == 0 || region.height == 0 {
                         continue;
                     }
-                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+                    let mut pass =
+                        encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
                     pass.set_pipeline(&self.resample_pipeline);
                     pass.set_bind_group(0, bind_group, &[]);
-                    pass.dispatch_workgroups(workgroups(region.width), workgroups(region.height), 1);
+                    pass.dispatch_workgroups(
+                        workgroups(region.width),
+                        workgroups(region.height),
+                        1,
+                    );
                 }
                 PreparedOp::Blur {
                     passes,
@@ -841,10 +842,12 @@ impl GpuSurfaceBridge for WgpuBridge {
             let _ = sender.send(outcome);
         });
         self.device.poll(wgpu::Maintain::Wait);
-        let mapped = receiver.recv().map_err(|_| RasterError::BackendUnavailable {
-            backend: self.info.id.as_str(),
-            reason: "the download callback was dropped before it ran",
-        })?;
+        let mapped = receiver
+            .recv()
+            .map_err(|_| RasterError::BackendUnavailable {
+                backend: self.info.id.as_str(),
+                reason: "the download callback was dropped before it ran",
+            })?;
         mapped.map_err(|_| RasterError::BackendUnavailable {
             backend: self.info.id.as_str(),
             reason: "the download buffer could not be mapped",
@@ -1024,7 +1027,11 @@ impl WgpuBridge {
                             3,
                             "erl-raster blur (empty)",
                         ),
-                        vertical: self.empty_bind_group(&self.blur_layout, 3, "erl-raster blur (empty)"),
+                        vertical: self.empty_bind_group(
+                            &self.blur_layout,
+                            3,
+                            "erl-raster blur (empty)",
+                        ),
                     });
                 };
                 if region.is_empty() || blur.radius == 0 {
@@ -1036,7 +1043,11 @@ impl WgpuBridge {
                             3,
                             "erl-raster blur (empty)",
                         ),
-                        vertical: self.empty_bind_group(&self.blur_layout, 3, "erl-raster blur (empty)"),
+                        vertical: self.empty_bind_group(
+                            &self.blur_layout,
+                            3,
+                            "erl-raster blur (empty)",
+                        ),
                     });
                 }
 
@@ -1408,11 +1419,11 @@ pub(crate) fn resolve<F: core::future::Future>(future: F) -> Option<F::Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contract::Backend;
+    use crate::cpu::CpuBackend;
     use erl_raster_core::geom::Rect;
     use erl_raster_core::op::{BlurOp, ResampleFilter, ResampleOp};
     use erl_raster_core::workload::published_workloads;
-    use crate::contract::Backend;
-    use crate::cpu::CpuBackend;
 
     /// Opens the bridge, or returns `None` when this machine has no adapter on this platform's API.
     ///
@@ -1431,19 +1442,23 @@ mod tests {
         let Some(bridge) = bridge() else {
             return;
         };
-        assert!(bridge.device().bit_exact, "the bridge claims byte-for-byte equality");
+        assert!(
+            bridge.device().bit_exact,
+            "the bridge claims byte-for-byte equality"
+        );
 
         let mut cpu = CpuBackend::scalar();
         let mut gpu = crate::gpu::GpuBackend::linked(Box::new(bridge));
 
         for workload in published_workloads().expect("builds") {
             let size = workload.batch.target();
-            let mut expected = Surface::filled(size, erl_raster_core::image::Color::OPAQUE_BLACK)
-                .expect("fits");
-            let mut actual = Surface::filled(size, erl_raster_core::image::Color::OPAQUE_BLACK)
-                .expect("fits");
+            let mut expected =
+                Surface::filled(size, erl_raster_core::image::Color::OPAQUE_BLACK).expect("fits");
+            let mut actual =
+                Surface::filled(size, erl_raster_core::image::Color::OPAQUE_BLACK).expect("fits");
 
-            cpu.execute(&workload.batch, &mut expected).expect("cpu runs");
+            cpu.execute(&workload.batch, &mut expected)
+                .expect("cpu runs");
             gpu.prepare(&workload.batch).expect("prepares");
             gpu.execute(&workload.batch, &mut actual).expect("gpu runs");
 
@@ -1470,10 +1485,20 @@ mod tests {
             let mut left = Surface::try_new(size).expect("fits");
             let mut right = Surface::try_new(size).expect("fits");
 
-            let expected = cpu.execute(&workload.batch, &mut left).expect("cpu runs").work;
+            let expected = cpu
+                .execute(&workload.batch, &mut left)
+                .expect("cpu runs")
+                .work;
             gpu.prepare(&workload.batch).expect("prepares");
-            let actual = gpu.execute(&workload.batch, &mut right).expect("gpu runs").work;
-            assert_eq!(expected, actual, "{} reported different work", workload.name);
+            let actual = gpu
+                .execute(&workload.batch, &mut right)
+                .expect("gpu runs")
+                .work;
+            assert_eq!(
+                expected, actual,
+                "{} reported different work",
+                workload.name
+            );
         }
     }
 
@@ -1505,38 +1530,29 @@ mod tests {
         };
 
         let cases: [(&str, Batch); 3] = [
-            (
-                "a nearest resample clipped on two edges",
-                {
-                    let mut batch = Batch::new(target);
-                    batch.push(Op::Resample(ResampleOp::new(
-                        source(),
-                        Rect::new(-20, -10, 300, 200),
-                        ResampleFilter::Nearest,
-                    )));
-                    batch
-                },
-            ),
-            (
-                "a blur with a zero radius",
-                {
-                    let mut batch = Batch::new(target);
-                    batch.push(Op::Blur(BlurOp::new(Rect::new(10, 10, 100, 80), 0, 2)));
-                    batch
-                },
-            ),
-            (
-                "a resample entirely off the target",
-                {
-                    let mut batch = Batch::new(target);
-                    batch.push(Op::Resample(ResampleOp::new(
-                        source(),
-                        Rect::new(900, 900, 40, 40),
-                        ResampleFilter::Nearest,
-                    )));
-                    batch
-                },
-            ),
+            ("a nearest resample clipped on two edges", {
+                let mut batch = Batch::new(target);
+                batch.push(Op::Resample(ResampleOp::new(
+                    source(),
+                    Rect::new(-20, -10, 300, 200),
+                    ResampleFilter::Nearest,
+                )));
+                batch
+            }),
+            ("a blur with a zero radius", {
+                let mut batch = Batch::new(target);
+                batch.push(Op::Blur(BlurOp::new(Rect::new(10, 10, 100, 80), 0, 2)));
+                batch
+            }),
+            ("a resample entirely off the target", {
+                let mut batch = Batch::new(target);
+                batch.push(Op::Resample(ResampleOp::new(
+                    source(),
+                    Rect::new(900, 900, 40, 40),
+                    ResampleFilter::Nearest,
+                )));
+                batch
+            }),
         ];
 
         for (name, batch) in cases {

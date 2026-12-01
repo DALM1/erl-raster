@@ -23,9 +23,11 @@
 #![warn(missing_debug_implementations)]
 
 pub mod decision;
+pub mod frame_meter;
 pub mod policy;
 pub mod runtime;
 
 pub use decision::{Decision, DecisionReason};
+pub use frame_meter::{FrameMeter, FrameStats, DEFAULT_CAPACITY, METER_FIELDS};
 pub use policy::{DispatchPolicy, FrameContext};
 pub use runtime::{AdaptiveRuntime, RuntimeError};

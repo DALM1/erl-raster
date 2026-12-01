@@ -40,8 +40,8 @@ import {
 // A picture the engine no longer holds draws nothing at all, which is what a caller that released it
 // while the view was still on screen should see.
 //
-// The call is native on Android and unimplemented on iOS for now, where the same presenter is waiting
-// for a `CAMetalLayer` instead of a surface.
+// The call is native on both platforms: the presenter owns a surface on Android and a `CAMetalLayer`
+// on iOS, and both reach the same handful of functions in `erl_raster_view.h`.
 const ErlRasterView = requireNativeComponent('ErlRasterView');
 
 /**

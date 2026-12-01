@@ -36,9 +36,24 @@ pub struct Color {
 }
 
 impl Color {
-    pub const TRANSPARENT: Self = Self { r: 0, g: 0, b: 0, a: 0 };
-    pub const OPAQUE_BLACK: Self = Self { r: 0, g: 0, b: 0, a: 255 };
-    pub const WHITE: Self = Self { r: 255, g: 255, b: 255, a: 255 };
+    pub const TRANSPARENT: Self = Self {
+        r: 0,
+        g: 0,
+        b: 0,
+        a: 0,
+    };
+    pub const OPAQUE_BLACK: Self = Self {
+        r: 0,
+        g: 0,
+        b: 0,
+        a: 255,
+    };
+    pub const WHITE: Self = Self {
+        r: 255,
+        g: 255,
+        b: 255,
+        a: 255,
+    };
 
     #[must_use]
     pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
@@ -107,7 +122,10 @@ impl Surface {
     pub fn try_new(size: Size) -> Result<Self> {
         if size.width == 0 || size.height == 0 {
             // A zero-sized surface is legal and useful: an operation clipped to nothing produces one.
-            return Ok(Self { size, data: Vec::new() });
+            return Ok(Self {
+                size,
+                data: Vec::new(),
+            });
         }
         if size.width > MAX_DIMENSION || size.height > MAX_DIMENSION {
             return Err(RasterError::SizeOutOfRange {
@@ -201,7 +219,12 @@ impl Surface {
     pub fn pixel(&self, x: i32, y: i32) -> Color {
         match self.offset(x, y) {
             None => Color::TRANSPARENT,
-            Some(at) => Color::new(self.data[at], self.data[at + 1], self.data[at + 2], self.data[at + 3]),
+            Some(at) => Color::new(
+                self.data[at],
+                self.data[at + 1],
+                self.data[at + 2],
+                self.data[at + 3],
+            ),
         }
     }
 

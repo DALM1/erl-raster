@@ -119,7 +119,9 @@ impl OpKindSet {
     }
 
     pub fn iter(self) -> impl Iterator<Item = OpKind> {
-        OpKind::ALL.into_iter().filter(move |kind| self.contains(*kind))
+        OpKind::ALL
+            .into_iter()
+            .filter(move |kind| self.contains(*kind))
     }
 }
 
@@ -258,7 +260,10 @@ impl Op {
             },
             Self::Blur(op) => Work {
                 operations: 1,
-                blur_pixels: op.region.size().area() * u64::from(op.passes) * u64::from(op.taps()) * 2,
+                blur_pixels: op.region.size().area()
+                    * u64::from(op.passes)
+                    * u64::from(op.taps())
+                    * 2,
                 ..Work::default()
             },
         }
@@ -439,8 +444,16 @@ mod tests {
     #[test]
     fn kinds_are_reported_without_duplicates() {
         let mut batch = Batch::new(Size::new(16, 16));
-        batch.push(Op::Blur(BlurOp::new(Rect::from_size(Size::new(16, 16)), 1, 1)));
-        batch.push(Op::Blur(BlurOp::new(Rect::from_size(Size::new(16, 16)), 1, 1)));
+        batch.push(Op::Blur(BlurOp::new(
+            Rect::from_size(Size::new(16, 16)),
+            1,
+            1,
+        )));
+        batch.push(Op::Blur(BlurOp::new(
+            Rect::from_size(Size::new(16, 16)),
+            1,
+            1,
+        )));
         assert_eq!(batch.kinds().count(), 1);
         assert!(batch.kinds().contains(OpKind::Blur));
     }

@@ -71,7 +71,10 @@ impl core::fmt::Display for DecisionReason {
         match self {
             Self::IncumbentStable => f.write_str("the incumbent was already the best candidate"),
             Self::ChallengerNotProven { wins, needed } => {
-                write!(f, "the challenger had won {wins} of the {needed} frames it needs")
+                write!(
+                    f,
+                    "the challenger had won {wins} of the {needed} frames it needs"
+                )
             }
             Self::GainBelowSwitchCost { gain_ns, cost_ns } => write!(
                 f,

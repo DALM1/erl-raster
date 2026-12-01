@@ -110,7 +110,12 @@ impl DispatchPolicy {
     /// and not worth it, which is the kind of contradiction that survives review precisely because it
     /// is spread over two places.
     #[must_use]
-    pub fn gain_clears_the_bar(&self, incumbent_ns: u64, challenger_ns: u64, switch_ns: u64) -> bool {
+    pub fn gain_clears_the_bar(
+        &self,
+        incumbent_ns: u64,
+        challenger_ns: u64,
+        switch_ns: u64,
+    ) -> bool {
         let Some(gain) = incumbent_ns.checked_sub(challenger_ns) else {
             return false;
         };
@@ -125,7 +130,8 @@ impl DispatchPolicy {
         if predicted_ns == 0 {
             return false;
         }
-        u128::from(observed_ns) * 100 > u128::from(predicted_ns) * u128::from(self.regression_percent)
+        u128::from(observed_ns) * 100
+            > u128::from(predicted_ns) * u128::from(self.regression_percent)
     }
 }
 

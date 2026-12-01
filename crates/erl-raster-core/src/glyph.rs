@@ -142,7 +142,10 @@ impl GlyphRun {
     pub fn place(&mut self, mask: GlyphMask, origin: Point) -> usize {
         let index = self.masks.len();
         self.masks.push(mask);
-        self.spans.push(GlyphSpan { mask: index, origin });
+        self.spans.push(GlyphSpan {
+            mask: index,
+            origin,
+        });
         index
     }
 
@@ -176,7 +179,12 @@ impl GlyphRun {
             if mask.inked_bounds().is_none() {
                 continue;
             }
-            let placed = Rect::new(span.origin.x, span.origin.y, mask.size.width, mask.size.height);
+            let placed = Rect::new(
+                span.origin.x,
+                span.origin.y,
+                mask.size.width,
+                mask.size.height,
+            );
             bounds = Some(match bounds {
                 None => placed,
                 Some(current) => current.union(placed),

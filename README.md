@@ -407,11 +407,13 @@ bindings/react-native/README.md
 
 That package is the whole of the display path, staged and ready. It ships the Kotlin module, the
 native view, the `liberl_raster.so` object for the ABI it was published for, a `build.gradle` that
-compiles as an Android library without touching yours, a script that cross-compiles the Rust if you
-have a toolchain, and a README written for someone who has never heard of this repository. The short
-of it is: install the package, add one line to the package list, mount `ErlRasterPhoto` where you
-mount an `Image`. If the object was not shipped for a given device, the component falls back rather
-than crashing, and the rest of the application is unaffected.
+compiles as an Android library without touching yours, and, for Apple, the same module and view in
+Objective-C++ with a podspec that CocoaPods finds on its own. A script cross-compiles the Rust if you
+have a toolchain, and the README is written for someone who has never heard of this repository. The
+short of it is: install the package, register it — one line in the package list on Android, nothing
+at all on Apple — and mount `ErlRasterPhoto` where you mount an `Image`. If the object was not shipped
+for a given device, the component falls back rather than crashing, and the rest of the application is
+unaffected.
 
 **If you are writing a native application**, start with the two headers:
 
@@ -502,17 +504,17 @@ Done and verified:
   reference on the published set, verified by test.
 - The adaptive runtime: hysteresis, the one-move-per-frame budget, critical windows, the refusal of
   unmeasured switches, the never-removed fallback and the thermal check on the profile.
-- The C ABI, with the measured header and the view header, and the Android JNI entry points that let
-  Kotlin reach it directly.
-- The zero-copy display path on Android: one device for the process, one upload per picture, one
-  texture per picture however many views ask for it, and a redraw that moves no bytes.
-- The React Native binding, published as a self-contained Android library with the object staged, so
-  an application can adopt the display path without reading this file.
+- The C ABI, with the measured header and the view header, and the platform adapters that reach it
+  without a copy: the Android JNI entry points Kotlin calls and the Objective-C++ the Apple side is
+  written in.
+- The zero-copy display path on Android and on Apple: one device for the process, one upload per
+  picture, one texture per picture however many views ask for it, and a redraw that moves no bytes.
+- The React Native binding, published as a self-contained library with the object staged on Android
+  and the static framework staged on Apple, so an application can adopt the display path without
+  reading this file.
 
 Not yet:
 
-- The iOS adapter. The presenter is written against a `CAMetalLayer` and the view ABI is
-  platform-neutral, so what is missing is the Swift and Objective-C++ that hands it a layer.
 - A conformance test runner that compares every backend against the reference across the whole
   published set, with the declared tolerances as data rather than as tests.
 - Continuous integration compiling the workspace for `aarch64-apple-ios` and `aarch64-linux-android`.
@@ -521,13 +523,12 @@ Not yet:
 
 ## 10. Roadmap
 
-1. The iOS adapter, behind the view ABI that already exists.
-2. The conformance runner, and the tolerance table as data.
-3. The embedded, quota-limited benchmark that starts *after* the first frame and never before it, so
+1. The conformance runner, and the tolerance table as data.
+2. The embedded, quota-limited benchmark that starts *after* the first frame and never before it, so
    a first session is never delayed by measuring it.
-4. Multi-resolution and under-load trials, including a simulated competing GPU load, so that trap 3.3
+3. Multi-resolution and under-load trials, including a simulated competing GPU load, so that trap 3.3
    is provoked on purpose instead of waited for.
-5. A published reading of latency, smoothness and energy, against a run without the library.
+4. A published reading of latency, smoothness and energy, against a run without the library.
 
 ## 11. Why every number here carries its conditions
 

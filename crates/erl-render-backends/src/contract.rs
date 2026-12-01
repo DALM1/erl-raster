@@ -32,7 +32,12 @@ pub enum BackendId {
 impl BackendId {
     /// Every identifier, in the order a report should list them. CPU first, because the fallback is
     /// the one thing that is always there.
-    pub const ALL: [Self; 4] = [Self::CpuScalar, Self::CpuNeon, Self::GpuMetal, Self::GpuVulkan];
+    pub const ALL: [Self; 4] = [
+        Self::CpuScalar,
+        Self::CpuNeon,
+        Self::GpuMetal,
+        Self::GpuVulkan,
+    ];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {

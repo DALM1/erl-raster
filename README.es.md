@@ -524,18 +524,17 @@ Hecho y verificado:
   referencia escalar sobre el conjunto publicado, verificado por prueba.
 - El runtime adaptativo: histeresis, el presupuesto de un movimiento por fotograma, ventanas críticas,
   el rechazo de cambios no medidos, el fallback nunca eliminado y la comprobación térmica del perfil.
-- El C ABI, con la cabecera medida y la cabecera de la vista, y los puntos de entrada JNI de Android que
-  permiten a Kotlin alcanzarlo directamente.
-- La ruta de presentación zero-copy en Android: un dispositivo para el proceso, una subida por imagen,
-  una textura por imagen por muchas vistas que la pidan, y un redibujado que no mueve ningún byte.
-- El binding de React Native, publicado como biblioteca de Android autocontenida con el objeto
-  preparado, para que una aplicación pueda adoptar la ruta de presentación sin leer este archivo.
+- El C ABI, con la cabecera medida y la cabecera de la vista, y los adaptadores de plataforma que lo
+  alcanzan sin copia: los puntos de entrada JNI de Android que llama Kotlin, y el Objective-C++ en el que
+  está escrito el lado de Apple.
+- La ruta de presentación zero-copy en Android y en Apple: un dispositivo para el proceso, una subida por
+  imagen, una textura por imagen por muchas vistas que la pidan, y un redibujado que no mueve ningún byte.
+- El binding de React Native, publicado como biblioteca autocontenida con el objeto preparado en Android
+  y el framework estático preparado en Apple, para que una aplicación pueda adoptar la ruta de
+  presentación sin leer este archivo.
 
 Aún no:
 
-- El adaptador de iOS. El presentador está escrito contra un `CAMetalLayer` y el ABI de la vista es
-  neutral respecto a la plataforma, así que lo que falta es el Swift y el Objective-C++ que le entrega
-  una capa.
 - Un runner de pruebas de conformidad que compare cada backend contra la referencia en todo el conjunto
   publicado, con las tolerancias declaradas como datos en lugar de como pruebas.
 - Integración continua que compile el workspace para `aarch64-apple-ios` y `aarch64-linux-android`.
@@ -544,13 +543,12 @@ Aún no:
 
 ## 10. Hoja de ruta
 
-1. El adaptador de iOS, detrás del ABI de la vista que ya existe.
-2. El runner de conformidad, y la tabla de tolerancias como datos.
-3. El benchmark embebido, limitado por cuota, que arranca *después* del primer fotograma y nunca antes,
+1. El runner de conformidad, y la tabla de tolerancias como datos.
+2. El benchmark embebido, limitado por cuota, que arranca *después* del primer fotograma y nunca antes,
    para que una primera sesión nunca se retrase por medirlo.
-4. Ensayos multirresolución y bajo carga, incluida una carga competidora de GPU simulada, para que la
+3. Ensayos multirresolución y bajo carga, incluida una carga competidora de GPU simulada, para que la
    trampa 3.3 se provoque a propósito en lugar de esperarse.
-5. Una lectura publicada de latencia, fluidez y energía, frente a una ejecución sin la biblioteca.
+4. Una lectura publicada de latencia, fluidez y energía, frente a una ejecución sin la biblioteca.
 
 ## 11. Por qué cada cifra de aquí lleva sus condiciones
 

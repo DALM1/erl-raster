@@ -83,7 +83,11 @@ pub struct SystemState {
 impl SystemState {
     /// Builds a state with the two identifying fields filled in and everything else unknown.
     #[must_use]
-    pub fn new(device: impl Into<String>, platform: impl Into<String>, thermal: ThermalState) -> Self {
+    pub fn new(
+        device: impl Into<String>,
+        platform: impl Into<String>,
+        thermal: ThermalState,
+    ) -> Self {
         Self {
             device: device.into(),
             platform: platform.into(),
@@ -99,7 +103,12 @@ impl SystemState {
     /// indexed by them would never be found again.
     #[must_use]
     pub fn profile_key(&self) -> String {
-        format!("{}|{}|{}", self.device, self.platform, self.thermal.as_str())
+        format!(
+            "{}|{}|{}",
+            self.device,
+            self.platform,
+            self.thermal.as_str()
+        )
     }
 }
 

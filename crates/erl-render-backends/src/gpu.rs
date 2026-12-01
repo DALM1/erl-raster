@@ -218,7 +218,10 @@ mod tests {
     fn an_absent_device_refuses_with_a_reason_rather_than_vanishing() {
         let mut backend = GpuBackend::absent(BackendId::GpuMetal, "no Metal bridge in this build");
         assert!(!backend.is_linked());
-        assert_eq!(backend.absence_reason(), Some("no Metal bridge in this build"));
+        assert_eq!(
+            backend.absence_reason(),
+            Some("no Metal bridge in this build")
+        );
 
         let batch = Batch::new(Size::new(4, 4));
         let mut target = Surface::try_new(Size::new(4, 4)).expect("fits");
@@ -240,7 +243,11 @@ mod tests {
         // whether every kind in the batch is covered, and over an empty batch that is vacuously true:
         // an assertion on `Batch::new` alone would pass for a device that claimed the whole world.
         let mut batch = Batch::new(Size::new(2, 2));
-        batch.push(Op::Blur(BlurOp::new(Rect::from_size(Size::new(2, 2)), 1, 1)));
+        batch.push(Op::Blur(BlurOp::new(
+            Rect::from_size(Size::new(2, 2)),
+            1,
+            1,
+        )));
         assert!(!backend.capabilities().serves(&batch));
     }
 }

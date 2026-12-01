@@ -470,9 +470,10 @@ impl AdaptiveRuntime {
     /// The measured cost of a comparable workload, scaled to this batch.
     fn measured_cost(&self, id: BackendId, batch: &Batch, regime: Regime) -> Option<u64> {
         let kinds = batch.kinds();
-        let entry = self.profile.entries.iter().find(|entry| {
-            entry.backend == id && entry.regime == regime && entry.kinds == kinds
-        })?;
+        let entry =
+            self.profile.entries.iter().find(|entry| {
+                entry.backend == id && entry.regime == regime && entry.kinds == kinds
+            })?;
         let per_pixel = entry.nanoseconds_per_pixel()?;
         Some((per_pixel * batch.work().pixels() as f64).round() as u64)
     }
@@ -506,9 +507,7 @@ impl AdaptiveRuntime {
     }
 
     fn index_of(&self, id: BackendId) -> Option<usize> {
-        self.backends
-            .iter()
-            .position(|backend| backend.id() == id)
+        self.backends.iter().position(|backend| backend.id() == id)
     }
 
     fn serves(&self, id: BackendId, batch: &Batch) -> bool {
@@ -537,7 +536,11 @@ impl core::fmt::Debug for AdaptiveRuntime {
         f.debug_struct("AdaptiveRuntime")
             .field(
                 "pipelines",
-                &self.backends.iter().map(|backend| backend.id()).collect::<Vec<_>>(),
+                &self
+                    .backends
+                    .iter()
+                    .map(|backend| backend.id())
+                    .collect::<Vec<_>>(),
             )
             .field("tenant", &self.tenant)
             .field("fallback", &self.fallback)

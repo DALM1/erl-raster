@@ -55,7 +55,10 @@ Only a run at nominal thermal pressure produces durations that may be compared w
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if arguments.iter().any(|argument| argument == "--help" || argument == "-h") {
+    if arguments
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
         println!("{USAGE}");
         return;
     }
@@ -175,7 +178,10 @@ fn pipelines() -> Vec<Box<dyn Backend>> {
 
     #[cfg(not(all(feature = "gpu", any(target_vendor = "apple", target_os = "android"))))]
     {
-        backends.push(Box::new(GpuBackend::absent(gpu_bridge_id(), GPU_ABSENT_REASON)));
+        backends.push(Box::new(GpuBackend::absent(
+            gpu_bridge_id(),
+            GPU_ABSENT_REASON,
+        )));
     }
 
     backends
@@ -235,6 +241,13 @@ fn host_device() -> String {
             None => model,
         };
     }
+    #[cfg(target_os = "ios")]
+    if let Some(model) = sysctl_string("hw.machine") {
+        // The machine identifier ("iPhone15,4"), which is what the React Native module asks the
+        // runtime with. `UIDevice.model` would answer `iPhone` for every phone and collide every
+        // one of them onto the same profile entry.
+        return model;
+    }
     #[cfg(target_os = "macos")]
     if let Some(model) = command_line("sysctl", &["-n", "hw.model"]) {
         return model;
@@ -255,6 +268,16 @@ fn host_platform() -> String {
     if let Some(release) = android_property("ro.build.version.release") {
         return format!("Android {release}");
     }
+    #[cfg(target_os = "ios")]
+    if let Some(version) = simulator_version() {
+        return format!("iOS {version}");
+    }
+    #[cfg(target_os = "ios")]
+    if let Some(version) = sysctl_string("kern.osproductversion") {
+        // The same spelling the React Native module uses, so a profile written here is one the
+        // module can find by name.
+        return format!("iOS {version}");
+    }
     #[cfg(target_os = "macos")]
     if let Some(version) = command_line("sw_vers", &["-productVersion"]) {
         return format!("macOS {version}");
@@ -270,6 +293,85 @@ fn host_platform() -> String {
 #[cfg(target_os = "android")]
 fn android_property(name: &str) -> Option<String> {
     command_line("/system/bin/getprop", &[name])
+}
+
+/// The version of the runtime a simulator process is running in, or `None` on a device.
+///
+/// A simulator process is a host process, so its kernel is the host's: `kern.osproductversion` there
+/// answers the host's macOS version rather than the one being simulated — measured at `15.8.2` while
+/// the runtime was `17.5`, with `UIDevice` answering `17.5` for the same process. This variable is
+/// what the simulator sets to say which runtime it is, and it is absent on a device, where the kernel
+/// is the right source and agrees with the module to the letter.
+#[cfg(target_os = "ios")]
+fn simulator_version() -> Option<String> {
+    let version = std::env::var("SIMULATOR_RUNTIME_VERSION").ok()?;
+    let version = version.trim();
+    (!version.is_empty()).then(|| version.to_string())
+}
+
+/// A `sysctl` value, as the kernel itself reports it.
+///
+/// iOS is the one platform here with neither a `/proc` file nor a command a sandboxed process may
+/// run: `sysctl` exists but forking it does not. The call is therefore made directly, which is also
+/// what the React Native module does, so `hw.machine` and `kern.osproductversion` come back spelled
+/// the same way on both sides of the bridge.
+#[cfg(target_os = "ios")]
+fn sysctl_string(name: &str) -> Option<String> {
+    use std::ffi::CString;
+    use std::os::raw::{c_char, c_int, c_void};
+
+    extern "C" {
+        fn sysctlbyname(
+            name: *const c_char,
+            oldp: *mut c_void,
+            oldlenp: *mut usize,
+            newp: *mut c_void,
+            newlen: usize,
+        ) -> c_int;
+    }
+
+    let name = CString::new(name).ok()?;
+
+    // The size first, then the value: the kernel sizes its own answer, so no upper bound is guessed
+    // and a value that grew between the two calls is refused rather than truncated.
+    let mut size: usize = 0;
+    let sized = unsafe {
+        sysctlbyname(
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if sized != 0 || size == 0 {
+        return None;
+    }
+
+    let mut bytes = vec![0u8; size];
+    let read = unsafe {
+        sysctlbyname(
+            name.as_ptr(),
+            bytes.as_mut_ptr() as *mut c_void,
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if read != 0 {
+        return None;
+    }
+
+    // The kernel counts the terminating NUL in the size it answers with, and this is a string rather
+    // than a buffer of them: it comes off before the bytes are read as text.
+    bytes.truncate(size);
+    while bytes.last() == Some(&0) {
+        bytes.pop();
+    }
+
+    let line = String::from_utf8(bytes).ok()?;
+    let line = line.trim();
+    (!line.is_empty()).then(|| line.to_string())
 }
 
 /// The first line of a command's standard output, or `None` when it cannot be run or answers nothing.
@@ -508,7 +610,10 @@ fn report(
         "switch cost, median of one pipeline run after another minus after the same one"
     );
     if switches.is_empty() {
-        let _ = writeln!(out, "  no ordered pair of pipelines could both run the load");
+        let _ = writeln!(
+            out,
+            "  no ordered pair of pipelines could both run the load"
+        );
     }
     for measurement in switches {
         let _ = writeln!(

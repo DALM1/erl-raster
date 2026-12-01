@@ -5,18 +5,22 @@
 //! separate "reference backend" would mean three implementations to keep in step instead of two, and
 //! the third would be the one nobody exercised.
 //!
-//! The vectorised flavour replaces exactly one thing, the glyph compositing row. That is where the
-//! measurements put the cost: a screen of text is a large number of small masks, the blending loop is
-//! four multiply-accumulates per pixel over an almost entirely transparent plane, and it is the only
-//! kernel in the published load with a tight, branch-free, data-parallel body. Resampling is a gather
-//! and gains little from wide registers; the box blur is a running sum whose normalisation is an
-//! integer division that has no lane-parallel form on this architecture. Both therefore stay on the
-//! reference path, and [`Capabilities`] says so rather than pretending otherwise.
+//! The vectorised flavour replaces the kernels that have a lane-parallel form and leaves the rest on
+//! the reference path. Glyph compositing was the first: a screen of text is a large number of small
+//! masks, the blending loop is four multiply-accumulates per pixel over an almost entirely transparent
+//! plane, and it is a tight, branch-free, data-parallel body. The box blur followed once its
+//! normalisation stopped being a division: the running sum is now normalised by a reciprocal multiply
+//! that reproduces the division exactly, and that multiply has a lane-parallel form, so both box passes
+//! are vectorised. Bilinear resampling followed: the four source fetches belong to one column and the
+//! four channels of a destination pixel are one lane group, so the two horizontal texels come out of a
+//! single eight-byte load and the blend runs four channels at a time. The geometry — the sample
+//! positions, the clip, the column plans — is still the reference's, so the vector kernel cannot
+//! disagree with it about where a pixel samples from, only about how it evaluates the same arithmetic.
 
 use erl_raster_core::geom::Size;
 use erl_raster_core::glyph::GlyphRun;
 use erl_raster_core::image::{Surface, MAX_DIMENSION};
-use erl_raster_core::op::{Batch, Op, OpKindSet, Work, MAX_BLUR_RADIUS};
+use erl_raster_core::op::{Batch, BlurOp, Op, OpKindSet, ResampleOp, Work, MAX_BLUR_RADIUS};
 use erl_raster_core::{reference, RasterError, Result};
 
 use crate::contract::{Backend, BackendId, Capabilities, CostModel, DeviceClass, Executed};
@@ -28,6 +32,12 @@ pub struct CpuBackend {
     capabilities: Capabilities,
     cost_model: CostModel,
     vectorised: bool,
+    /// The packed-plane scratch a blur borrows. It lives here, and not in
+    /// [`reference::blur_with`](erl_raster_core::reference::blur_with), so that a backend that runs
+    /// blur after blur hands the same buffer back each time and its two planes are allocated and
+    /// touched once rather than on every call. The blur never reads a plane byte before writing it,
+    /// so the buffer carries no state from one call to the next.
+    scratch: Vec<u8>,
 }
 
 impl CpuBackend {
@@ -57,6 +67,7 @@ impl CpuBackend {
                 per_byte_ns_thousandths: 20,
             },
             vectorised: false,
+            scratch: Vec::new(),
         }
     }
 
@@ -91,6 +102,7 @@ impl CpuBackend {
                 per_byte_ns_thousandths: 20,
             },
             vectorised: true,
+            scratch: Vec::new(),
         })
     }
 
@@ -111,6 +123,35 @@ impl CpuBackend {
             reference::fill_glyphs_with(target, run, neon::blend_span_row)
         } else {
             reference::fill_glyphs(target, run)
+        }
+    }
+
+    /// Blurs a region with whichever box passes this flavour owns.
+    ///
+    /// The vectorised flavour hands in the backend's own scratch buffer, so a caller that blurs again
+    /// and again reuses the two packed planes instead of allocating and touching them per call. The
+    /// scalar flavour is left calling the reference, which is the definition of the expected bytes and
+    /// takes the one-shot allocation path.
+    fn blur_region(&mut self, target: &mut Surface, op: &BlurOp) -> Result<u64> {
+        if self.vectorised {
+            reference::blur_with(
+                target,
+                op,
+                &mut self.scratch,
+                neon::box_horizontal,
+                neon::box_vertical,
+            )
+        } else {
+            reference::blur(target, op)
+        }
+    }
+
+    /// Resamples into a region with whichever bilinear row this flavour owns.
+    fn resample_region(&self, target: &mut Surface, op: &ResampleOp) -> Result<u64> {
+        if self.vectorised {
+            reference::resample_with(target, op, neon::bilinear_row)
+        } else {
+            reference::resample(target, op)
         }
     }
 }
@@ -142,21 +183,18 @@ impl Backend for CpuBackend {
                 },
                 Op::Resample(resample) => Work {
                     operations: 1,
-                    resample_pixels: reference::resample(target, resample)?,
+                    resample_pixels: self.resample_region(target, resample)?,
                     source_bytes: resample.source_bytes(),
                     ..Work::default()
                 },
                 Op::Blur(blur) => {
-                    let area = reference::blur(target, blur)?;
+                    let area = self.blur_region(target, blur)?;
                     Work {
                         operations: 1,
                         // Reported in the same units the dispatcher's estimate uses, so a measured
                         // cost and a predicted cost can be compared without a conversion that could
                         // be forgotten in one place and applied in another.
-                        blur_pixels: area
-                            * u64::from(blur.passes)
-                            * u64::from(blur.taps())
-                            * 2,
+                        blur_pixels: area * u64::from(blur.passes) * u64::from(blur.taps()) * 2,
                         ..Work::default()
                     }
                 }
@@ -181,6 +219,9 @@ pub const SUPPORTED_BLUR_RADIUS: u32 = MAX_BLUR_RADIUS;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use erl_raster_core::geom::Rect;
+    use erl_raster_core::image::Color;
+    use erl_raster_core::op::ResampleFilter;
     use erl_raster_core::workload::published_workloads;
 
     #[test]
@@ -220,6 +261,59 @@ mod tests {
                 workload.name
             );
         }
+    }
+
+    #[test]
+    fn both_flavours_blend_over_an_existing_backdrop() {
+        // Every published workload starts from a cleared target, and on a cleared target the
+        // complementary alpha of the vector compositor is unobservable: the backdrop term is zero
+        // whatever the complement multiplies it by. A resample drawn over a target that already
+        // holds colour is the case that makes the term matter, and it is what a real screen hits
+        // whenever two draws overlap. This test is the one that fails if the complement is taken
+        // per channel instead of from the pixel's alpha.
+        let Some(mut vectorised) = CpuBackend::neon() else {
+            return;
+        };
+        let mut scalar = CpuBackend::scalar();
+
+        let source_size = Size::new(16, 16);
+        let mut source_bytes = Vec::with_capacity(source_size.byte_len() as usize);
+        for y in 0..source_size.height {
+            for x in 0..source_size.width {
+                // Distinct per-channel ramps and a partial alpha, so no two channels share a value
+                // and the composite cannot cancel by symmetry.
+                source_bytes.push((x * 16) as u8);
+                source_bytes.push((y * 16) as u8);
+                source_bytes.push(60);
+                source_bytes.push(((x * 13 + y * 7) % 160) as u8);
+            }
+        }
+        let source = Surface::from_buffer(source_size, source_bytes).expect("fits");
+
+        let target = Size::new(96, 64);
+        let mut batch = Batch::new(target);
+        batch.push(Op::Resample(ResampleOp::new(
+            source,
+            Rect::new(8, 4, 80, 48),
+            ResampleFilter::Bilinear,
+        )));
+
+        // A backdrop with distinct, non-zero channels: each one weights the complement, so a
+        // per-channel complement disagrees with the alpha complement here instead of agreeing by
+        // luck.
+        let backdrop = Color::new(37, 91, 143, 211);
+        let mut reference_target = Surface::filled(target, backdrop).expect("fits");
+        let mut vector_target = Surface::filled(target, backdrop).expect("fits");
+
+        scalar.execute(&batch, &mut reference_target).expect("runs");
+        vectorised.execute(&batch, &mut vector_target).expect("runs");
+
+        assert_eq!(
+            reference_target.checksum(),
+            vector_target.checksum(),
+            "diverged at {:?}",
+            reference_target.first_difference(&vector_target)
+        );
     }
 
     #[test]

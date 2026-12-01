@@ -196,7 +196,11 @@ fn synthetic_source(size: Size) -> Surface {
                     alpha = 200;
                 }
             }
-            surface.set_pixel(x as i32, y as i32, Color::from_straight(red, green, blue, alpha));
+            surface.set_pixel(
+                x as i32,
+                y as i32,
+                Color::from_straight(red, green, blue, alpha),
+            );
         }
     }
 
@@ -244,7 +248,8 @@ pub fn published_workloads() -> Result<Vec<Workload>> {
         "a three-pass box blur over a panel: read-modify-write with a scratch buffer",
         SCREEN,
     );
-    blur.batch.push(Op::Blur(BlurOp::new(Rect::new(60, 400, 320, 240), 6, 3)));
+    blur.batch
+        .push(Op::Blur(BlurOp::new(Rect::new(60, 400, 320, 240), 6, 3)));
     workloads.push(blur);
 
     let mut mixed = Workload::new(

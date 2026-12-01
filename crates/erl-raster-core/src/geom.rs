@@ -11,7 +11,10 @@ pub struct Size {
 }
 
 impl Size {
-    pub const ZERO: Self = Self { width: 0, height: 0 };
+    pub const ZERO: Self = Self {
+        width: 0,
+        height: 0,
+    };
 
     #[must_use]
     pub const fn new(width: u32, height: u32) -> Self {
@@ -82,7 +85,12 @@ pub struct Rect {
 impl Rect {
     #[must_use]
     pub const fn new(x: i32, y: i32, width: u32, height: u32) -> Self {
-        Self { x, y, width, height }
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 
     /// A rectangle covering a whole surface.
@@ -124,7 +132,12 @@ impl Rect {
         if right <= left || bottom <= top {
             return None;
         }
-        Some(Self::new(left, top, (right - left) as u32, (bottom - top) as u32))
+        Some(Self::new(
+            left,
+            top,
+            (right - left) as u32,
+            (bottom - top) as u32,
+        ))
     }
 
     /// The intersection of two rectangles, or `None` when they do not overlap.
@@ -137,7 +150,12 @@ impl Rect {
         if right <= left || bottom <= top {
             return None;
         }
-        Some(Self::new(left, top, (right - left) as u32, (bottom - top) as u32))
+        Some(Self::new(
+            left,
+            top,
+            (right - left) as u32,
+            (bottom - top) as u32,
+        ))
     }
 
     /// The smallest rectangle containing both, treating an empty rectangle as absent.
@@ -170,7 +188,9 @@ mod tests {
     #[test]
     fn clamping_removes_the_part_that_hangs_off_the_surface() {
         let surface = Size::new(100, 50);
-        let clipped = Rect::new(-10, -5, 40, 30).clamp_to(surface).expect("overlaps");
+        let clipped = Rect::new(-10, -5, 40, 30)
+            .clamp_to(surface)
+            .expect("overlaps");
         assert_eq!(clipped, Rect::new(0, 0, 30, 25));
     }
 

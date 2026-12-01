@@ -83,7 +83,10 @@ mod tests {
     #[test]
     fn an_empty_series_summarises_to_zero() {
         let mut samples: Vec<u64> = Vec::new();
-        assert_eq!(SampleStats::from_samples(&mut samples), SampleStats::default());
+        assert_eq!(
+            SampleStats::from_samples(&mut samples),
+            SampleStats::default()
+        );
     }
 
     #[test]
@@ -117,7 +120,10 @@ mod tests {
         assert_eq!(stats.median_ns, 4_000);
         assert_eq!(stats.p95_ns, 4_000);
         assert_eq!(stats.max_ns, 280_000);
-        assert!(stats.mean_ns > 6_000, "the mean is dragged, and is the least useful of the four");
+        assert!(
+            stats.mean_ns > 6_000,
+            "the mean is dragged, and is the least useful of the four"
+        );
     }
 
     #[test]

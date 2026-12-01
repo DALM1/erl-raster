@@ -40,15 +40,17 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
 use jni_sys::{
-    jboolean, jint, jlong, jobject, jstring, JNIEnv, JNINativeInterface_,
+    jboolean, jint, jlong, jlongArray, jobject, jsize, jstring, JNIEnv, JNINativeInterface_,
 };
 
 use crate::{
     erl_raster_abi_version, erl_raster_begin_frame, erl_raster_blur, erl_raster_close,
-    erl_raster_is_trusted, erl_raster_last_backend, erl_raster_last_elapsed_ns, erl_raster_last_error,
-    erl_raster_last_synchronised, erl_raster_last_transferred_bytes, erl_raster_open,
-    erl_raster_pipeline, erl_raster_pipeline_count, erl_raster_resample, ErlRasterRuntime,
-    ERL_RASTER_OK,
+    erl_raster_is_trusted, erl_raster_last_backend, erl_raster_last_elapsed_ns,
+    erl_raster_last_error, erl_raster_last_synchronised, erl_raster_last_transferred_bytes,
+    erl_raster_meter_begin_window, erl_raster_meter_close, erl_raster_meter_end_window,
+    erl_raster_meter_open, erl_raster_meter_record, erl_raster_meter_report,
+    erl_raster_meter_reset, erl_raster_open, erl_raster_pipeline, erl_raster_pipeline_count,
+    erl_raster_resample, ErlRasterMeter, ErlRasterRuntime, ERL_RASTER_METER_FIELDS, ERL_RASTER_OK,
 };
 
 /// The pointer the virtual machine hands a native method, which is a pointer to the envelope, which is
@@ -92,7 +94,9 @@ unsafe fn read_string(env: Env, value: jstring) -> Option<String> {
         return None;
     }
     // Safety: the entry returned a NUL-terminated string that stays valid until it is released.
-    let text = unsafe { CStr::from_ptr(chars) }.to_string_lossy().into_owned();
+    let text = unsafe { CStr::from_ptr(chars) }
+        .to_string_lossy()
+        .into_owned();
     // Safety: `chars` came from the entry above and has not been released.
     unsafe { release(env, value, chars) };
     Some(text)
@@ -172,16 +176,21 @@ unsafe fn throw(env: Env, class: &str, message: &str) {
 }
 
 /// The handle behind a `jlong`, or nothing when it is zero.
-fn handle_of(raw: jlong) -> *mut ErlRasterRuntime {
+///
+/// It is generic over what the handle names because this file carries two of them now: a runtime,
+/// driven from the thread that does the raster work, and a frame meter, driven from the thread the
+/// display's vsync callbacks arrive on. They are separate objects and neither may be handed to the
+/// other's functions, which is why the pointer type is named at every call rather than erased.
+fn handle_of<T>(raw: jlong) -> *mut T {
     if raw == 0 {
         std::ptr::null_mut()
     } else {
-        raw as usize as *mut ErlRasterRuntime
+        raw as usize as *mut T
     }
 }
 
 /// A handle, as Java carries it.
-fn as_jlong(handle: *mut ErlRasterRuntime) -> jlong {
+fn as_jlong<T>(handle: *mut T) -> jlong {
     handle as usize as jlong
 }
 
@@ -238,7 +247,13 @@ pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_open(
         unsafe { read_string(env, platform) },
     ) else {
         // Safety: the envelope was handed to this call.
-        unsafe { throw(env, "java/lang/IllegalArgumentException", "device and platform must be strings") };
+        unsafe {
+            throw(
+                env,
+                "java/lang/IllegalArgumentException",
+                "device and platform must be strings",
+            )
+        };
         return 0;
     };
 
@@ -292,7 +307,7 @@ pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_close(
     _this: jobject,
     handle: jlong,
 ) {
-    let handle = handle_of(handle);
+    let handle = handle_of::<ErlRasterRuntime>(handle);
     if handle.is_null() {
         return;
     }
@@ -313,7 +328,7 @@ pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_beginFrame(
     // Safety: the caller promised a handle it still holds, or zero.
     unsafe {
         erl_raster_begin_frame(
-            handle_of(handle),
+            handle_of::<ErlRasterRuntime>(handle),
             thermal as u32,
             if cold != 0 { 1 } else { 0 },
             if critical != 0 { 1 } else { 0 },
@@ -349,7 +364,7 @@ pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_blur(
     // and promised is `width * height * 4` bytes long.
     let code = unsafe {
         erl_raster_blur(
-            handle_of(handle),
+            handle_of::<ErlRasterRuntime>(handle),
             pixels,
             width as u32,
             height as u32,
@@ -390,10 +405,9 @@ pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_resample(
     filter: jint,
 ) -> jlong {
     // Safety: both buffers are null or direct buffers the virtual machine knows the address of.
-    let (Some(source), Some(pixels)) = (
-        unsafe { direct_address(_env, source) },
-        unsafe { direct_address(_env, pixels) },
-    ) else {
+    let (Some(source), Some(pixels)) = (unsafe { direct_address(_env, source) }, unsafe {
+        direct_address(_env, pixels)
+    }) else {
         return -1;
     };
     let mut elapsed: u64 = 0;
@@ -401,7 +415,7 @@ pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_resample(
     // promised each is at least its declared layout long.
     let code = unsafe {
         erl_raster_resample(
-            handle_of(handle),
+            handle_of::<ErlRasterRuntime>(handle),
             source,
             source_width as u32,
             source_height as u32,
@@ -431,7 +445,7 @@ pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_pipelineCount(
     handle: jlong,
 ) -> jint {
     // Safety: the caller promised a handle it still holds, or zero.
-    unsafe { erl_raster_pipeline_count(handle_of(handle)) as jint }
+    unsafe { erl_raster_pipeline_count(handle_of::<ErlRasterRuntime>(handle)) as jint }
 }
 
 /// `ErlRasterNative.pipeline`
@@ -448,7 +462,7 @@ pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_pipeline(
     // Safety: the buffer is the length that was passed, and the handle is null or live.
     let written = unsafe {
         erl_raster_pipeline(
-            handle_of(handle),
+            handle_of::<ErlRasterRuntime>(handle),
             index as u32,
             buffer.as_mut_ptr(),
             buffer.len(),
@@ -472,8 +486,13 @@ pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_lastBackend(
 ) -> jstring {
     let mut buffer = [0 as c_char; 64];
     // Safety: the buffer is the length that was passed, and the handle is null or live.
-    let written =
-        unsafe { erl_raster_last_backend(handle_of(handle), buffer.as_mut_ptr(), buffer.len()) };
+    let written = unsafe {
+        erl_raster_last_backend(
+            handle_of::<ErlRasterRuntime>(handle),
+            buffer.as_mut_ptr(),
+            buffer.len(),
+        )
+    };
     if written <= 0 {
         return std::ptr::null_mut();
     }
@@ -491,7 +510,7 @@ pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_lastElapsedNs(
     handle: jlong,
 ) -> jlong {
     // Safety: the caller promised a handle it still holds, or zero.
-    unsafe { erl_raster_last_elapsed_ns(handle_of(handle)) as jlong }
+    unsafe { erl_raster_last_elapsed_ns(handle_of::<ErlRasterRuntime>(handle)) as jlong }
 }
 
 /// `ErlRasterNative.lastTransferredBytes`
@@ -502,7 +521,7 @@ pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_lastTransferre
     handle: jlong,
 ) -> jlong {
     // Safety: the caller promised a handle it still holds, or zero.
-    unsafe { erl_raster_last_transferred_bytes(handle_of(handle)) as jlong }
+    unsafe { erl_raster_last_transferred_bytes(handle_of::<ErlRasterRuntime>(handle)) as jlong }
 }
 
 /// `ErlRasterNative.lastSynchronised`
@@ -513,7 +532,7 @@ pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_lastSynchronis
     handle: jlong,
 ) -> jboolean {
     // Safety: the caller promised a handle it still holds, or zero.
-    let answer = unsafe { erl_raster_last_synchronised(handle_of(handle)) };
+    let answer = unsafe { erl_raster_last_synchronised(handle_of::<ErlRasterRuntime>(handle)) };
     if answer > 0 {
         1
     } else {
@@ -529,7 +548,7 @@ pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_isTrusted(
     handle: jlong,
 ) -> jboolean {
     // Safety: the caller promised a handle it still holds, or zero.
-    if unsafe { erl_raster_is_trusted(handle_of(handle)) } == 1 {
+    if unsafe { erl_raster_is_trusted(handle_of::<ErlRasterRuntime>(handle)) } == 1 {
         1
     } else {
         0
@@ -544,9 +563,144 @@ pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_lastError(
     handle: jlong,
 ) -> jstring {
     // Safety: the handle is null or live.
-    let message = unsafe { last_error_of(handle_of(handle)) };
+    let message = unsafe { last_error_of(handle_of::<ErlRasterRuntime>(handle)) };
     // Safety: the envelope was handed to this call.
     unsafe { give_string(env, &message) }
+}
+
+// -------------------------------------------------------------------------------------------------
+// The frame meter entry points
+// -------------------------------------------------------------------------------------------------
+
+/// `ErlRasterNative.meterOpen`
+///
+/// Answers the handle, or zero with an exception raised. The meter is its own object because it is fed
+/// from a different thread than the runtime is: Kotlin drives it from the main thread, where
+/// `Choreographer` delivers the stamps, while the runtime is driven from the module's own worker.
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_meterOpen(
+    env: Env,
+    _this: jobject,
+    target_period_ns: jlong,
+) -> jlong {
+    let mut meter: *mut ErlRasterMeter = std::ptr::null_mut();
+    // Safety: the out pointer is a live local for the duration of the call.
+    let code = unsafe { erl_raster_meter_open(target_period_ns as u64, &mut meter) };
+    if code != ERL_RASTER_OK {
+        // Safety: the envelope was handed to this call.
+        unsafe {
+            throw(
+                env,
+                "java/lang/IllegalArgumentException",
+                &format!("the erl-raster frame meter could not be opened (code {code})"),
+            )
+        };
+        return 0;
+    }
+    as_jlong(meter)
+}
+
+/// `ErlRasterNative.meterClose`
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_meterClose(
+    _env: Env,
+    _this: jobject,
+    meter: jlong,
+) {
+    // Safety: the caller promised a meter it still holds, or zero.
+    unsafe { erl_raster_meter_close(handle_of::<ErlRasterMeter>(meter)) };
+}
+
+/// `ErlRasterNative.meterRecord`
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_meterRecord(
+    _env: Env,
+    _this: jobject,
+    meter: jlong,
+    frame_time_ns: jlong,
+) -> jint {
+    // Safety: the handle is null or a live meter.
+    unsafe {
+        erl_raster_meter_record(handle_of::<ErlRasterMeter>(meter), frame_time_ns as u64) as jint
+    }
+}
+
+/// `ErlRasterNative.meterBeginWindow`
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_meterBeginWindow(
+    _env: Env,
+    _this: jobject,
+    meter: jlong,
+) -> jint {
+    // Safety: the handle is null or a live meter.
+    unsafe { erl_raster_meter_begin_window(handle_of::<ErlRasterMeter>(meter)) as jint }
+}
+
+/// `ErlRasterNative.meterEndWindow`
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_meterEndWindow(
+    _env: Env,
+    _this: jobject,
+    meter: jlong,
+) -> jint {
+    // Safety: the handle is null or a live meter.
+    unsafe { erl_raster_meter_end_window(handle_of::<ErlRasterMeter>(meter)) as jint }
+}
+
+/// `ErlRasterNative.meterReset`
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_meterReset(
+    _env: Env,
+    _this: jobject,
+    meter: jlong,
+) -> jint {
+    // Safety: the handle is null or a live meter.
+    unsafe { erl_raster_meter_reset(handle_of::<ErlRasterMeter>(meter)) as jint }
+}
+
+/// `ErlRasterNative.meterReport`
+///
+/// Answers the report as a `long[]` in the order the header documents, or null when the handle is
+/// unusable or the virtual machine could not hand out the array. The values are unsigned counts and
+/// nanosecond durations, both of which fit a `long` by a wide margin: the largest interval a display
+/// can produce is a few hundred million nanoseconds, and the largest count a window can hold is its
+/// sample capacity.
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_erl_mobile_ErlRasterNative_meterReport(
+    env: Env,
+    _this: jobject,
+    meter: jlong,
+) -> jlongArray {
+    let Some(table) = (unsafe { table(env) }) else {
+        return std::ptr::null_mut();
+    };
+    let mut report = [0u64; ERL_RASTER_METER_FIELDS];
+    // Safety: the handle is null or a live meter, and the array is exactly the length the ABI writes.
+    let written = unsafe {
+        erl_raster_meter_report(
+            handle_of::<ErlRasterMeter>(meter),
+            report.as_mut_ptr(),
+            report.len(),
+        )
+    };
+    if written < 0 {
+        return std::ptr::null_mut();
+    }
+
+    let (Some(create), Some(fill)) = (table.NewLongArray, table.SetLongArrayRegion) else {
+        return std::ptr::null_mut();
+    };
+    // Safety: `create` takes a length and answers a local reference of that length, or null when the
+    // machine cannot supply one, which is answered as no report rather than followed.
+    let array = unsafe { create(env, report.len() as jsize) };
+    if array.is_null() {
+        return std::ptr::null_mut();
+    }
+    let values: [jlong; ERL_RASTER_METER_FIELDS] =
+        core::array::from_fn(|index| report[index] as jlong);
+    // Safety: `array` was just created with exactly this length, and `values` holds exactly that many.
+    unsafe { fill(env, array, 0, values.len() as jsize, values.as_ptr()) };
+    array
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -640,7 +794,13 @@ mod view {
     ) -> jlong {
         if surface.is_null() {
             // Safety: the envelope was handed to this call.
-            unsafe { throw(env, "java/lang/IllegalArgumentException", "the surface must not be null") };
+            unsafe {
+                throw(
+                    env,
+                    "java/lang/IllegalArgumentException",
+                    "the surface must not be null",
+                )
+            };
             return 0;
         }
         // Safety: `surface` is a surface the virtual machine handed this call, and the entry is fixed
@@ -661,9 +821,8 @@ mod view {
         let mut present: *mut ErlRasterView = std::ptr::null_mut();
         // Safety: the window is live and this layer keeps the reference it just took, which is what
         // the presenter requires of its caller.
-        let code = unsafe {
-            erl_raster_view_create(window, width as u32, height as u32, &mut present)
-        };
+        let code =
+            unsafe { erl_raster_view_create(window, width as u32, height as u32, &mut present) };
         if code != ERL_RASTER_OK {
             // Safety: the reference was taken above and is not kept, because there is no view to
             // release it later.

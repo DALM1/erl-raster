@@ -37,7 +37,9 @@ use std::ffi::CStr;
 use std::os::raw::{c_char, c_int};
 use std::time::Instant;
 
-use erl_adaptive_runtime::{AdaptiveRuntime, DispatchPolicy, FrameContext, RuntimeError};
+use erl_adaptive_runtime::{
+    AdaptiveRuntime, DispatchPolicy, FrameContext, FrameMeter, RuntimeError, METER_FIELDS,
+};
 use erl_benchmark::{DeviceProfile, Regime};
 use erl_raster_core::geom::{Rect, Size};
 use erl_raster_core::image::{Surface, MAX_DIMENSION, MAX_SURFACE_BYTES};
@@ -72,12 +74,20 @@ pub const ERL_RASTER_UNSUPPORTED_SIZE: c_int = -2;
 /// No pipeline willing to serve this operation is left in the runtime.
 pub const ERL_RASTER_NO_PIPELINE: c_int = -3;
 
+/// How many values a frame-meter report is made of, in the order the header documents.
+///
+/// The ABI re-exports the core's own count rather than restating it, because the two would eventually
+/// disagree and the disagreement would be a caller reading a percentile as a count.
+pub const ERL_RASTER_METER_FIELDS: usize = METER_FIELDS;
+
 /// The version of this ABI.
 ///
 /// A caller checks it rather than assuming it. The handle is opaque and the layout of nothing else
 /// crosses the boundary, so this number is the whole compatibility contract, and it changes whenever
-/// a signature below changes.
-const ABI_VERSION: u32 = 1;
+/// a signature below changes. It is 2 as of the frame meter: no earlier signature moved, but a build
+/// that answers no `erl_raster_meter_*` symbol is one a caller has to be able to tell apart, and this
+/// number is what tells it.
+const ABI_VERSION: u32 = 2;
 
 /// Which filter [`erl_raster_resample`] is asked for.
 const FILTER_NEAREST: u32 = 0;
@@ -138,6 +148,28 @@ impl core::fmt::Debug for ErlRasterRuntime {
             .field("pipelines", &self.pipelines)
             .field("last", &self.last)
             .field("last_error", &self.last_error)
+            .finish()
+    }
+}
+
+/// A frame meter, as an application sees it.
+///
+/// It is a handle of its own rather than a part of [`ErlRasterRuntime`], and that is the whole point
+/// of it. A runtime is driven from whichever thread does the raster work; a meter is fed from the
+/// thread the display hands its vsync callbacks to, which is the main thread on both platforms. Two
+/// handles, two threads, and no shared state between them — a single handle would have made one of
+/// those threads the wrong one to call from.
+///
+/// Opaque by construction, like the runtime: public only because the pointer type has to name
+/// something, and every field private.
+pub struct ErlRasterMeter {
+    meter: FrameMeter,
+}
+
+impl core::fmt::Debug for ErlRasterMeter {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ErlRasterMeter")
+            .field("meter", &self.meter)
             .finish()
     }
 }
@@ -242,7 +274,10 @@ fn pipelines() -> Vec<Box<dyn Backend>> {
 
     #[cfg(not(all(feature = "gpu", any(target_vendor = "apple", target_os = "android"))))]
     {
-        backends.push(Box::new(GpuBackend::absent(gpu_bridge_id(), GPU_ABSENT_REASON)));
+        backends.push(Box::new(GpuBackend::absent(
+            gpu_bridge_id(),
+            GPU_ABSENT_REASON,
+        )));
     }
 
     backends
@@ -382,7 +417,8 @@ pub unsafe extern "C" fn erl_raster_open(
         None
     } else {
         // Safety: the caller promised `profile_length` readable bytes at this address.
-        let bytes = unsafe { std::slice::from_raw_parts(profile_text.cast::<u8>(), profile_length) };
+        let bytes =
+            unsafe { std::slice::from_raw_parts(profile_text.cast::<u8>(), profile_length) };
         let Ok(text) = std::str::from_utf8(bytes) else {
             return ERL_RASTER_INVALID_ARGUMENT;
         };
@@ -750,9 +786,177 @@ pub unsafe extern "C" fn erl_raster_last_error(
     unsafe { write_c_string(message, buffer, capacity) }
 }
 
+// -------------------------------------------------------------------------------------------------
+// The frame meter
+// -------------------------------------------------------------------------------------------------
+//
+// A second handle, and the smallest one in this file: it answers whether a screen was smooth without
+// drawing anything and without deciding anything. It is here because a caller who is measuring a
+// frame path needs the frames, and the frames belong to the platform — the library can hold the
+// arithmetic over the stamps but it cannot read the clock, and pretending otherwise would have it
+// measure itself.
+//
+// Everything below takes a meter the caller opened, and every one of them answers a code rather than
+// a value except `report`, which writes a fixed sequence into the caller's own memory.
+
+/// Builds a frame meter that judges frames against `target_period_ns`, or answers a negative code and
+/// leaves `out` untouched.
+///
+/// `target_period_ns` is the display's refresh period as the host measured it — a billion divided by
+/// the refresh rate — and a zero means the host could not say, in which case the meter falls back to
+/// 60 Hz rather than dividing by it. The target is the bar a missed frame is counted against, so a
+/// host that gets it wrong gets every number below it wrong too.
+///
+/// # Safety
+///
+/// `out` must point to a writable `ErlRasterMeter*`.
+#[no_mangle]
+pub unsafe extern "C" fn erl_raster_meter_open(
+    target_period_ns: u64,
+    out: *mut *mut ErlRasterMeter,
+) -> c_int {
+    if out.is_null() {
+        return ERL_RASTER_INVALID_ARGUMENT;
+    }
+    // Safety: the caller promised a writable pointer, and it is checked above.
+    unsafe {
+        *out = Box::into_raw(Box::new(ErlRasterMeter {
+            meter: FrameMeter::new(target_period_ns),
+        }))
+    };
+    ERL_RASTER_OK
+}
+
+/// Releases a frame meter. Passing null is legal and does nothing.
+///
+/// # Safety
+///
+/// `meter` must be null or a pointer returned by [`erl_raster_meter_open`] that has not already been
+/// released.
+#[no_mangle]
+pub unsafe extern "C" fn erl_raster_meter_close(meter: *mut ErlRasterMeter) {
+    if meter.is_null() {
+        return;
+    }
+    // Safety: the caller promised a pointer from `erl_raster_meter_open` that is still live and is not
+    // used again after this call.
+    drop(unsafe { Box::from_raw(meter) });
+}
+
+/// Tells the meter a frame was presented at `frame_time_ns`, as the platform's own clock reported it.
+///
+/// The stamp must be the one the platform produced — `Choreographer`'s `frameTimeNanos`, or
+/// `CADisplayLink`'s timestamp — and not a value read here. The first stamp only starts the clock, and
+/// a stamp that is not later than the one before it is not an interval; see [`FrameMeter::record`].
+///
+/// # Safety
+///
+/// `meter` must be a live handle from [`erl_raster_meter_open`].
+#[no_mangle]
+pub unsafe extern "C" fn erl_raster_meter_record(
+    meter: *mut ErlRasterMeter,
+    frame_time_ns: u64,
+) -> c_int {
+    // Safety: the caller promised a live handle.
+    let Some(handle) = (unsafe { meter.as_mut() }) else {
+        return ERL_RASTER_INVALID_ARGUMENT;
+    };
+    handle.meter.record(frame_time_ns);
+    ERL_RASTER_OK
+}
+
+/// Opens a critical window: a stretch of frames the host cares about not stuttering through.
+///
+/// The host opens one around a keyboard appearing, an account being switched, a violent scroll —
+/// whatever it is about to measure. Opening a window inside an open one does nothing.
+///
+/// # Safety
+///
+/// `meter` must be a live handle from [`erl_raster_meter_open`].
+#[no_mangle]
+pub unsafe extern "C" fn erl_raster_meter_begin_window(meter: *mut ErlRasterMeter) -> c_int {
+    // Safety: the caller promised a live handle.
+    let Some(handle) = (unsafe { meter.as_mut() }) else {
+        return ERL_RASTER_INVALID_ARGUMENT;
+    };
+    handle.meter.begin_window();
+    ERL_RASTER_OK
+}
+
+/// Closes a critical window, counting it when one was open.
+///
+/// # Safety
+///
+/// `meter` must be a live handle from [`erl_raster_meter_open`].
+#[no_mangle]
+pub unsafe extern "C" fn erl_raster_meter_end_window(meter: *mut ErlRasterMeter) -> c_int {
+    // Safety: the caller promised a live handle.
+    let Some(handle) = (unsafe { meter.as_mut() }) else {
+        return ERL_RASTER_INVALID_ARGUMENT;
+    };
+    handle.meter.end_window();
+    ERL_RASTER_OK
+}
+
+/// Forgets every sample and every count, keeping the target. An offset into a measurement session.
+///
+/// # Safety
+///
+/// `meter` must be a live handle from [`erl_raster_meter_open`].
+#[no_mangle]
+pub unsafe extern "C" fn erl_raster_meter_reset(meter: *mut ErlRasterMeter) -> c_int {
+    // Safety: the caller promised a live handle.
+    let Some(handle) = (unsafe { meter.as_mut() }) else {
+        return ERL_RASTER_INVALID_ARGUMENT;
+    };
+    handle.meter.reset();
+    ERL_RASTER_OK
+}
+
+/// Writes the report into the caller's values and answers how many the report has.
+///
+/// The values are `ERL_RASTER_METER_FIELDS` `uint64_t`s, in this order, and the header is the
+/// authority on what each means:
+///
+///   0 frames          1 target_ns       2 p50_ns          3 p95_ns
+///   4 p99_ns          5 worst_ns        6 jank            7 dropped
+///   8 windows         9 window_frames  10 window_jank    11 window_worst_ns
+///  12 gaps
+///
+/// Every duration is in nanoseconds and every count is a count. The return is the number of values
+/// the report is made of, which is what a caller compares against what it wrote: a return larger than
+/// `capacity` means the caller's array was too small and the tail of the report was left out, exactly
+/// as `erl_raster_pipeline` answers a text too long for its buffer.
+///
+/// # Safety
+///
+/// `meter` must be a live handle from [`erl_raster_meter_open`], and `fields` must point to `capacity`
+/// writable `uint64_t`s.
+#[no_mangle]
+pub unsafe extern "C" fn erl_raster_meter_report(
+    meter: *mut ErlRasterMeter,
+    fields: *mut u64,
+    capacity: usize,
+) -> c_int {
+    // Safety: the caller promised a live handle.
+    let Some(handle) = (unsafe { meter.as_ref() }) else {
+        return ERL_RASTER_INVALID_ARGUMENT;
+    };
+    if fields.is_null() {
+        return ERL_RASTER_INVALID_ARGUMENT;
+    }
+    let report = handle.meter.stats().fields();
+    let written = capacity.min(report.len());
+    // Safety: the caller promised `capacity` writable values at this address, and `written` is the
+    // smaller of that and the report's own length.
+    unsafe { std::ptr::copy_nonoverlapping(report.as_ptr(), fields, written) };
+    report.len() as c_int
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use erl_adaptive_runtime::FrameStats;
     use erl_raster_core::reference;
     use std::ffi::CString;
 
@@ -873,7 +1077,10 @@ mod tests {
         let handle = opened();
         // Safety: the handle is live and the buffer holds more than one short identifier.
         let count = unsafe { erl_raster_pipeline_count(handle) };
-        assert!(count >= 2, "the reference and the vector path are both expected");
+        assert!(
+            count >= 2,
+            "the reference and the vector path are both expected"
+        );
 
         let mut buffer = [0 as c_char; 32];
         // Safety: the buffer has room for the longest identifier plus its terminator.
@@ -917,9 +1124,7 @@ mod tests {
     #[test]
     fn a_null_handle_is_answered_rather_than_followed() {
         // Safety: every pointer is null or a local, so nothing is dereferenced.
-        let code = unsafe {
-            erl_raster_begin_frame(std::ptr::null_mut(), 0, 0, 0)
-        };
+        let code = unsafe { erl_raster_begin_frame(std::ptr::null_mut(), 0, 0, 0) };
         assert_eq!(code, ERL_RASTER_INVALID_ARGUMENT);
         // Safety: `erl_raster_close` accepts null by contract.
         unsafe { erl_raster_close(std::ptr::null_mut()) };
@@ -953,8 +1158,10 @@ mod tests {
         let platform = CString::new("test-platform").expect("no interior nul");
         // A profile recorded at nominal, opened as if it were, then driven on a throttling device:
         // the reading no longer matches and the runtime has to say so.
-        let profile = CString::new("erl-raster-profile 1\ndevice test-device\nplatform test-platform\nthermal nominal\n")
-            .expect("no interior nul");
+        let profile = CString::new(
+            "erl-raster-profile 1\ndevice test-device\nplatform test-platform\nthermal nominal\n",
+        )
+        .expect("no interior nul");
         let mut handle: *mut ErlRasterRuntime = std::ptr::null_mut();
 
         // Safety: every pointer is a live local for the duration of the call.
@@ -981,5 +1188,98 @@ mod tests {
         assert_eq!(unsafe { erl_raster_is_trusted(handle) }, 0);
         // Safety: the handle is live and is not used again.
         unsafe { erl_raster_close(handle) };
+    }
+
+    /// A meter at 60 Hz, opened through the ABI exactly as Kotlin opens one.
+    fn metered() -> *mut ErlRasterMeter {
+        let mut meter: *mut ErlRasterMeter = std::ptr::null_mut();
+        // Safety: the out pointer is a live local for the duration of the call.
+        let code = unsafe { erl_raster_meter_open(16_666_667, &mut meter) };
+        assert_eq!(code, ERL_RASTER_OK);
+        assert!(!meter.is_null());
+        meter
+    }
+
+    #[test]
+    fn a_meter_through_the_abi_counts_the_frames_the_display_did_not_get() {
+        let meter = metered();
+        let period = 16_666_667u64;
+        let mut stamp = 1_000_000_000u64;
+        // Safety: the meter is live, and every stamp is a plain value.
+        unsafe { erl_raster_meter_record(meter, stamp) };
+        for interval in [period, period * 3, period, period] {
+            stamp += interval;
+            // Safety: the meter is live.
+            unsafe { erl_raster_meter_record(meter, stamp) };
+        }
+
+        let mut report = [0u64; ERL_RASTER_METER_FIELDS];
+        // Safety: the meter is live and the array is exactly the length the ABI documents.
+        let needed = unsafe { erl_raster_meter_report(meter, report.as_mut_ptr(), report.len()) };
+        assert_eq!(needed as usize, ERL_RASTER_METER_FIELDS);
+
+        let stats = FrameStats {
+            frames: 4,
+            target_ns: period,
+            p50_ns: period,
+            p95_ns: period * 3,
+            p99_ns: period * 3,
+            worst_ns: period * 3,
+            jank: 1,
+            dropped: 2,
+            windows: 0,
+            window_frames: 0,
+            window_jank: 0,
+            window_worst_ns: 0,
+            gaps: 0,
+        };
+        assert_eq!(report, stats.fields());
+
+        // Safety: the meter came from `erl_raster_meter_open` and is not used again.
+        unsafe { erl_raster_meter_close(meter) };
+    }
+
+    #[test]
+    fn a_short_report_buffer_is_answered_rather_than_overrun() {
+        let meter = metered();
+        let mut report = [0u64; 3];
+        // Safety: the meter is live, and the array is shorter than the report on purpose.
+        let needed = unsafe { erl_raster_meter_report(meter, report.as_mut_ptr(), report.len()) };
+        assert_eq!(needed as usize, ERL_RASTER_METER_FIELDS);
+        assert_eq!(report[0], 0, "nothing has been recorded yet");
+        // Safety: the meter is live and is not used again.
+        unsafe { erl_raster_meter_close(meter) };
+    }
+
+    #[test]
+    fn a_null_meter_is_answered_rather_than_followed() {
+        // Safety: the pointer is null, so nothing is dereferenced.
+        assert_eq!(
+            unsafe { erl_raster_meter_record(std::ptr::null_mut(), 0) },
+            ERL_RASTER_INVALID_ARGUMENT
+        );
+        // Safety: the call accepts null by contract.
+        unsafe { erl_raster_meter_close(std::ptr::null_mut()) };
+        // Safety: the pointer is null, so nothing is written.
+        assert_eq!(
+            unsafe { erl_raster_meter_open(0, std::ptr::null_mut()) },
+            ERL_RASTER_INVALID_ARGUMENT
+        );
+    }
+
+    #[test]
+    fn the_meter_abi_is_the_version_this_source_declares() {
+        // Safety: the call takes no arguments and touches nothing.
+        assert_eq!(unsafe { erl_raster_abi_version_checked() }, ABI_VERSION);
+    }
+
+    /// Reads the version through the same entry point a caller uses, so the constant above is
+    /// compared against the exported symbol rather than against itself.
+    ///
+    /// # Safety
+    ///
+    /// The call touches nothing.
+    unsafe fn erl_raster_abi_version_checked() -> u32 {
+        erl_raster_abi_version()
     }
 }

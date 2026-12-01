@@ -58,11 +58,21 @@ pub struct DeviceProfile {
 impl DeviceProfile {
     /// Builds a profile from a completed run.
     #[must_use]
-    pub fn build(state: SystemState, trials: &[Trial], workloads: &[erl_raster_core::workload::Workload], switch_costs: SwitchCostModel) -> Self {
+    pub fn build(
+        state: SystemState,
+        trials: &[Trial],
+        workloads: &[erl_raster_core::workload::Workload],
+        switch_costs: SwitchCostModel,
+    ) -> Self {
         let mut entries = Vec::new();
 
         for trial in trials {
-            let TrialStatus::Measured { stats, transferred_bytes, .. } = &trial.status else {
+            let TrialStatus::Measured {
+                stats,
+                transferred_bytes,
+                ..
+            } = &trial.status
+            else {
                 // A pipeline that did not run has no entry. Recording a zero would make it look like
                 // the fastest possible pipeline, and the dispatcher would pick it.
                 continue;
@@ -94,10 +104,15 @@ impl DeviceProfile {
 
     /// The entry for one pipeline, one workload and one regime.
     #[must_use]
-    pub fn entry(&self, backend: BackendId, workload: &str, regime: Regime) -> Option<&ProfileEntry> {
-        self.entries
-            .iter()
-            .find(|entry| entry.backend == backend && entry.workload == workload && entry.regime == regime)
+    pub fn entry(
+        &self,
+        backend: BackendId,
+        workload: &str,
+        regime: Regime,
+    ) -> Option<&ProfileEntry> {
+        self.entries.iter().find(|entry| {
+            entry.backend == backend && entry.workload == workload && entry.regime == regime
+        })
     }
 
     /// The pipelines that produced at least one usable measurement.
@@ -226,7 +241,10 @@ impl DeviceProfile {
                         .next()
                         .and_then(BackendId::from_str)
                         .ok_or(ProfileError::MalformedEntry(index))?;
-                    let workload = parts.next().ok_or(ProfileError::MalformedEntry(index))?.to_string();
+                    let workload = parts
+                        .next()
+                        .ok_or(ProfileError::MalformedEntry(index))?
+                        .to_string();
                     let kinds = parts
                         .next()
                         .and_then(|value| value.parse::<u8>().ok())
@@ -380,10 +398,7 @@ mod tests {
             DeviceProfile::from_text("hello world"),
             Err(ProfileError::NotAProfile)
         );
-        assert_eq!(
-            DeviceProfile::from_text(""),
-            Err(ProfileError::Empty)
-        );
+        assert_eq!(DeviceProfile::from_text(""), Err(ProfileError::Empty));
     }
 
     #[test]
@@ -410,6 +425,8 @@ mod tests {
     fn an_unmeasured_pipeline_has_no_entry_at_all() {
         let profile = sample_profile();
         assert_eq!(profile.measured_backends(), vec![BackendId::CpuScalar]);
-        assert!(profile.entry(BackendId::GpuMetal, "glyphs.paragraph", Regime::Hot).is_none());
+        assert!(profile
+            .entry(BackendId::GpuMetal, "glyphs.paragraph", Regime::Hot)
+            .is_none());
     }
 }

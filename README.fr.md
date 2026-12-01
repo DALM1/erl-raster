@@ -533,19 +533,18 @@ Terminé et vérifié :
   sur l'ensemble publié, vérifié par test.
 - Le runtime adaptatif : hystérésis, le budget d'un déplacement par image, les fenêtres critiques, le
   refus des bascules non mesurées, le repli jamais retiré et le contrôle thermique sur le profil.
-- L'ABI C, avec l'en-tête mesuré et l'en-tête de vue, et les points d'entrée JNI Android qui permettent à
-  Kotlin de l'atteindre directement.
-- Le chemin d'affichage sans copie sur Android : un seul appareil pour le processus, un seul
+- L'ABI C, avec l'en-tête mesuré et l'en-tête de vue, et les adaptateurs de plateforme qui l'atteignent
+  sans copie : les points d'entrée JNI Android que Kotlin appelle, et l'Objective-C++ dans lequel le côté
+  Apple est écrit.
+- Le chemin d'affichage sans copie sur Android et sur Apple : un seul appareil pour le processus, un seul
   téléversement par image, une seule texture par image quel que soit le nombre de vues qui la demandent,
   et un redessin qui ne déplace aucun octet.
-- La liaison React Native, publiée comme bibliothèque Android autonome avec l'objet préparé, afin qu'une
-  application puisse adopter le chemin d'affichage sans lire ce fichier.
+- La liaison React Native, publiée comme bibliothèque autonome, avec l'objet préparé sur Android et le
+  framework statique préparé sur Apple, afin qu'une application puisse adopter le chemin d'affichage sans
+  lire ce fichier.
 
 Pas encore :
 
-- L'adaptateur iOS. Le présenteur est écrit contre un `CAMetalLayer` et l'ABI de vue est neutre vis-à-vis
-  de la plateforme, si bien que ce qui manque, c'est le Swift et l'Objective-C++ qui lui passent une
-  couche.
 - Un exécuteur de tests de conformité qui compare chaque backend à la référence sur tout l'ensemble
   publié, avec les tolérances déclarées comme données plutôt que comme tests.
 - Une intégration continue qui compile le workspace pour `aarch64-apple-ios` et `aarch64-linux-android`.
@@ -555,13 +554,12 @@ Pas encore :
 
 ## 10. Feuille de route
 
-1. L'adaptateur iOS, derrière l'ABI de vue qui existe déjà.
-2. L'exécuteur de conformité, et la table de tolérances comme données.
-3. Le benchmark embarqué, limité par un quota, qui démarre *après* la première image et jamais avant,
+1. L'exécuteur de conformité, et la table de tolérances comme données.
+2. Le benchmark embarqué, limité par un quota, qui démarre *après* la première image et jamais avant,
    afin qu'une première session ne soit jamais retardée par sa mesure.
-4. Des essais multi-résolution et sous charge, y compris une charge concurrente simulée sur le GPU, afin
+3. Des essais multi-résolution et sous charge, y compris une charge concurrente simulée sur le GPU, afin
    que le piège 3.3 soit provoqué à dessein au lieu d'être attendu.
-5. Une lecture publiée de la latence, de la fluidité et de l'énergie, face à une exécution sans la
+4. Une lecture publiée de la latence, de la fluidité et de l'énergie, face à une exécution sans la
    bibliothèque.
 
 ## 11. Pourquoi chaque chiffre ici porte ses conditions

@@ -151,7 +151,9 @@ static SHARED: Mutex<Option<Arc<GpuContext>>> = Mutex::new(None);
 
 /// The shared context, building it if this is the first view.
 fn shared() -> Result<Arc<GpuContext>> {
-    let mut held = SHARED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut held = SHARED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(context) = held.as_ref() {
         return Ok(Arc::clone(context));
     }
@@ -271,7 +273,10 @@ impl GpuContext {
 
     /// The render pipeline for a swapchain format, built the first time that format is seen.
     fn pipeline(&self, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
-        let mut held = self.pipelines.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut held = self
+            .pipelines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some((_, pipeline)) = held.iter().find(|(cached, _)| *cached == format) {
             return pipeline.clone();
         }
@@ -389,8 +394,12 @@ impl Presenter {
         let context = shared()?;
 
         // Safety: the caller promised the window behind the handle outlives the value built here.
-        let surface = unsafe { context.instance.create_surface_unsafe(surface_target(window)?) }
-            .map_err(|_| unavailable("the window could not be used as a drawing surface"))?;
+        let surface = unsafe {
+            context
+                .instance
+                .create_surface_unsafe(surface_target(window)?)
+        }
+        .map_err(|_| unavailable("the window could not be used as a drawing surface"))?;
 
         let capabilities = surface.get_capabilities(&context.adapter);
         // An empty format list is how the adapter says it cannot draw into this window at all. That is
@@ -469,7 +478,8 @@ impl Presenter {
         }
         self.configuration.width = size.width;
         self.configuration.height = size.height;
-        self.surface.configure(&self.context.device, &self.configuration);
+        self.surface
+            .configure(&self.context.device, &self.configuration);
         Ok(())
     }
 
@@ -517,18 +527,21 @@ impl Presenter {
             }
         }
 
-        let texture = self.context.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("erl-raster source"),
-            size: extent(size),
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            // `Rgba8Unorm` is a texture no surface is configured with, and that is the point: the
-            // bytes go in and come out unchanged, with no transfer function in between.
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        let texture = self
+            .context
+            .device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("erl-raster source"),
+                size: extent(size),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                // `Rgba8Unorm` is a texture no surface is configured with, and that is the point: the
+                // bytes go in and come out unchanged, with no transfer function in between.
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
         // `write_texture` has copied out of this slice by the time it returns, so borrowing the
         // caller's own memory here costs nothing and saves the whole picture being copied into a
         // buffer of this module's own first, which is what the earlier shape of this function did.
@@ -630,35 +643,38 @@ impl Presenter {
             PresentFilter::Nearest => &self.context.sampler_nearest,
             PresentFilter::Bilinear => &self.context.sampler_bilinear,
         };
-        let bind_group = self.context.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("erl-raster view"),
-            layout: &self.context.bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
-            ],
-        });
+        let bind_group = self
+            .context
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("erl-raster view"),
+                layout: &self.context.bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                ],
+            });
 
         let frame = self.acquire()?;
         let target = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self
-            .context
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("erl-raster view"),
-            });
+        let mut encoder =
+            self.context
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("erl-raster view"),
+                });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("erl-raster view"),
@@ -690,12 +706,12 @@ impl Presenter {
         let target = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self
-            .context
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("erl-raster view clear"),
-            });
+        let mut encoder =
+            self.context
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("erl-raster view clear"),
+                });
         {
             // The pass is opened and dropped without a draw: its only work is the clear, and the
             // attachment's own load operation performs it.
@@ -927,7 +943,10 @@ mod tests {
     fn a_window_handle_that_is_not_there_is_refused_rather_than_followed() {
         // Safety: the pointer is null, which is precisely the case the function answers.
         let refusal = unsafe { surface_target(absent_window()) };
-        assert!(matches!(refusal, Err(RasterError::BackendUnavailable { .. })));
+        assert!(matches!(
+            refusal,
+            Err(RasterError::BackendUnavailable { .. })
+        ));
     }
 
     #[test]

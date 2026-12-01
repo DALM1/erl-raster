@@ -14,10 +14,11 @@ would mount an `Image`, and read the four steps below.
 
 ## 1. What you need
 
-- A React Native application with an Android build, React Native 0.71 or later.
-- The `liberl_raster.so` object for each ABI you ship. Either build it (§5) or take the one this
-  package was published with.
-- Nothing else. There is no C++ to compile, no CMake file to write and no Podfile to touch.
+- A React Native application with an Android or iOS build, React Native 0.71 or later.
+- The engine object for each target you ship: `liberl_raster.so` per Android ABI, or the
+  `erl_raster.xcframework` for Apple. Either build it (§3) or take the one this package was
+  published with.
+- Nothing else. There is no C++ to compile, no CMake file to write and no Podfile line to add.
 
 ## 2. Install
 
@@ -158,10 +159,32 @@ false` with the reason, and `ErlRasterPhoto` draws its `fallback`.
 
 ## 10. iOS
 
-Not yet. The presenter exists and is written against a `CAMetalLayer`, and the ABI in
-`erl_raster_view.h` is platform-neutral, but this package ships the Android side only. A build for an
-Apple target links the same Rust crate with the `gpu` feature on and reaches it through the same
-handful of functions; what is missing is the Swift and Objective-C++ that hands it a layer.
+The same package, the same two headers, the same handful of functions. The presenter exists twice:
+`ErlRasterView.kt` owns a `SurfaceView` on Android, and `ErlRasterMetalView.mm` owns a `CAMetalLayer`
+on Apple. Both are handed a picture identifier and both draw it from the memory the engine produced
+it in.
+
+Build the engine for Apple's platforms, once, the way §3 does for Android:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+npx erl-raster-build-ios                          # device and simulator
+npx erl-raster-build-ios aarch64-apple-ios        # device only
+```
+
+The engine is linked **statically** on Apple, so this stages `ios/erl_raster.xcframework` — a `.a`
+per slice plus the headers — rather than a `.dylib`. A static library is pulled into the
+application's own binary, so there is nothing to sign and embed and nothing for the loader to look
+for at launch.
+
+Then `pod install`. The `ios/ErlRaster.podspec` in this package declares the source and vendors the
+xcframework, and React Native's autolinking finds it from `react-native.config.js` — there is no
+Podfile line to add. On Android, `ErlRasterPackage` has to be listed in `MainApplication.kt` because
+a package is how a module and a view manager are *registered* there; on Apple `RCT_EXPORT_MODULE`
+registers both the module and the view manager by itself, so §4 has no iOS counterpart.
+
+The two rules in §7 are the ones worth repeating: a `backgroundColor` on the surface hides the
+picture on both platforms, and the colour behind it belongs in the `background` prop.
 
 ## 11. License
 

@@ -40,8 +40,10 @@ extern "C" {
 
 /* The version of this ABI. Call `erl_raster_abi_version` once at start-up and compare. The handle is
  * opaque and nothing else crosses the boundary, so this number is the entire compatibility contract,
- * and it changes whenever a signature below changes. */
-#define ERL_RASTER_ABI_VERSION 1u
+ * and it changes whenever a signature below changes. It is 2 as of the frame meter: nothing above
+ * moved, but a build that answers no `erl_raster_meter_*` symbol is one a caller has to be able to
+ * tell apart, and this number is how it tells. */
+#define ERL_RASTER_ABI_VERSION 2u
 
 /* The return codes. Zero is success; everything else is a failure a caller can branch on. */
 #define ERL_RASTER_OK 0
@@ -224,6 +226,104 @@ int32_t erl_raster_is_trusted(ErlRasterRuntime *runtime);
  * length it needed, as `erl_raster_pipeline` does.
  */
 int32_t erl_raster_last_error(ErlRasterRuntime *runtime, char *buffer, size_t capacity);
+
+/*
+ * The frame meter: whether a screen was smooth, and the frames that were missed getting there.
+ *
+ * It is a handle of its own rather than part of the runtime, and that is the point of it. A runtime is
+ * driven from whichever thread does the raster work; a meter is fed from the thread the display hands
+ * its vsync callbacks to, which is the main thread on both platforms. Two handles, two threads, and no
+ * shared state between them.
+ *
+ * The clock is the host's, and the practice is: call `erl_raster_meter_record` from the platform's own
+ * frame callback with the timestamp it produced - `Choreographer`'s `frameTimeNanos` on Android,
+ * `CADisplayLink`'s timestamp on Apple - and nothing else. A stamp read inside the library would
+ * measure the library rather than the screen, and would add the very pause it exists to detect.
+ *
+ * A report is a fixed sequence of `uint64_t`s whose meaning is fixed by position. The order is part of
+ * the ABI: appending to it is compatible, and inserting into it is not.
+ */
+
+/* How many values a report is made of. */
+#define ERL_RASTER_METER_FIELDS 13u
+
+/* The frames report, in the order `erl_raster_meter_report` writes them.
+ *
+ *   0  frames           How many intervals the report covers, at most the meter's capacity.
+ *   1  target_ns        The refresh period the meter was opened with. The bar a miss is counted at.
+ *   2  p50_ns           The median interval.
+ *   3  p95_ns           The nearest-rank interval at the ninety-fifth percentile.
+ *   4  p99_ns           The nearest-rank interval at the ninety-ninth percentile.
+ *   5  worst_ns         The longest interval held.
+ *   6  jank             How many intervals missed at least one refresh period.
+ *   7  dropped          How many refresh periods the display did not get, summed over the window.
+ *   8  windows          How many critical windows have been closed since the last reset.
+ *   9  window_frames    How many intervals were recorded inside a critical window, since the reset.
+ *   10 window_jank      How many of those were janky, since the reset.
+ *   11 window_worst_ns  The longest interval inside a critical window, since the reset.
+ *   12 gaps             How many intervals were too long to be frames, since the reset.
+ *
+ * Fields 0 through 7 describe the last `capacity` frames the meter holds, so they move as the window
+ * slides and they can be read together. Fields 8 through 12 describe what has happened since the
+ * last reset, and do not slide. Every duration is in nanoseconds; every other value is a count.
+ * Nothing here is a ratio or a score, because those compress and the caller can divide two of these
+ * to get the one it wants.
+ *
+ * Field 12 is the one worth reading twice. A backgrounded application stops receiving vsync, so the
+ * first stamp after a return is separated from the last by however long the person was elsewhere.
+ * That is not a frame that took eight seconds, and folding it into `worst_ns` would make the report
+ * describe a phone in a pocket. It is counted here instead, and kept out of fields 0 through 7.
+ */
+
+/* A frame meter, as an application sees it. Opaque on purpose, as the runtime is. */
+typedef struct ErlRasterMeter ErlRasterMeter;
+
+/*
+ * Builds a frame meter that judges frames against `target_period_ns`.
+ *
+ * `target_period_ns` is the display's refresh period as the host measured it - a billion divided by
+ * the refresh rate - and it is the bar a missed frame is counted against. A zero means the host could
+ * not say, and falls back to 60 Hz rather than being divided by.
+ */
+int32_t erl_raster_meter_open(uint64_t target_period_ns, ErlRasterMeter **out);
+
+/* Releases a meter. Passing null is legal and does nothing. */
+void erl_raster_meter_close(ErlRasterMeter *meter);
+
+/*
+ * Tells the meter a frame was presented at `frame_time_ns`, as the platform's clock reported it.
+ *
+ * The first stamp only starts the clock: an interval needs two, so the call that sets the origin is
+ * not counted. A stamp that is not later than the one before it is not an interval either, and is
+ * ignored as a frame while still becoming the origin the next one is measured from. An interval too
+ * long to be a frame — the meter was left without food, which is what a backgrounded application
+ * looks like — is counted in field 12 (`gaps`) and kept out of the window, so a pause between two
+ * sessions is never reported as a stutter.
+ */
+int32_t erl_raster_meter_record(ErlRasterMeter *meter, uint64_t frame_time_ns);
+
+/*
+ * Opens a critical window: a stretch of frames the host cares about not stuttering through - a
+ * keyboard appearing, an account being switched, a violent scroll. Opening one inside an open one
+ * does nothing, so a gesture may open a window without checking whether one is already open.
+ */
+int32_t erl_raster_meter_begin_window(ErlRasterMeter *meter);
+
+/* Closes a critical window, counting it when one was open. */
+int32_t erl_raster_meter_end_window(ErlRasterMeter *meter);
+
+/* Forgets every sample and every count, keeping the target. An offset into a measurement session. */
+int32_t erl_raster_meter_reset(ErlRasterMeter *meter);
+
+/*
+ * Writes the report into `fields` and answers how many values the report is made of.
+ *
+ * `fields` must point to `capacity` writable `uint64_t`s. A return larger than `capacity` means the
+ * tail of the report was left out, so a caller reading it that way is reading a partial report rather
+ * than an overrun, exactly as `erl_raster_pipeline` answers a text too long for its buffer. A
+ * negative return means the arguments themselves were unusable.
+ */
+int32_t erl_raster_meter_report(ErlRasterMeter *meter, uint64_t *fields, size_t capacity);
 
 #ifdef __cplusplus
 } /* extern "C" */

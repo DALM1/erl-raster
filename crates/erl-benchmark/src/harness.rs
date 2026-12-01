@@ -140,11 +140,8 @@ pub fn run_trials(
 
             for (index, backend) in backends.iter_mut().enumerate() {
                 if !backend.capabilities().serves(batch) {
-                    skips[index] = Some(format!(
-                        "{} does not serve {}",
-                        backend.id(),
-                        batch.kinds()
-                    ));
+                    skips[index] =
+                        Some(format!("{} does not serve {}", backend.id(), batch.kinds()));
                     continue;
                 }
                 if let Err(error) = backend.prepare(batch) {
@@ -210,7 +207,8 @@ pub fn run_trials(
                     },
                     (None, None) => TrialStatus::Measured {
                         stats: SampleStats::from_samples(&mut samples[index]),
-                        transferred_bytes: last[index].map_or(0, |executed| executed.transferred_bytes),
+                        transferred_bytes: last[index]
+                            .map_or(0, |executed| executed.transferred_bytes),
                         synchronised: last[index].is_some_and(|executed| executed.synchronised),
                     },
                 };
@@ -231,7 +229,8 @@ pub fn run_trials(
 /// Allocates the target a pipeline will write into, or `None` when it cannot accept this size.
 fn prepare_target(backend: &dyn Backend, size: Size) -> Option<Surface> {
     let capabilities = backend.capabilities();
-    if size.width > capabilities.max_surface.width || size.height > capabilities.max_surface.height {
+    if size.width > capabilities.max_surface.width || size.height > capabilities.max_surface.height
+    {
         return None;
     }
     Surface::try_new(size).ok()
@@ -292,7 +291,8 @@ pub fn measure_switch_costs(
             if from == to {
                 continue;
             }
-            if !backends[to].capabilities().serves(batch) || !backends[from].capabilities().serves(batch)
+            if !backends[to].capabilities().serves(batch)
+                || !backends[from].capabilities().serves(batch)
             {
                 continue;
             }
@@ -382,7 +382,10 @@ mod tests {
         let workloads = published_workloads().expect("builds");
         let config = quick_config();
         let trials = run_trials(&mut backends, &workloads, &config);
-        assert_eq!(trials.len(), backends.len() * workloads.len() * config.regimes.len());
+        assert_eq!(
+            trials.len(),
+            backends.len() * workloads.len() * config.regimes.len()
+        );
     }
 
     #[test]

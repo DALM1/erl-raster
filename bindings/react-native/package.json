@@ -12,12 +12,15 @@
   },
   "main": "index.js",
   "bin": {
-    "erl-raster-build-android": "scripts/build-android.sh"
+    "erl-raster-build-android": "scripts/build-android.sh",
+    "erl-raster-build-ios": "scripts/build-ios.sh"
   },
   "files": [
     "index.js",
     "src",
     "android",
+    "ios",
+    "react-native.config.js",
     "erl_raster.h",
     "erl_raster_view.h",
     "README.md"
@@ -25,11 +28,13 @@
   "keywords": [
     "react-native",
     "android",
+    "ios",
     "raster",
     "rendering",
     "zero-copy",
     "image",
-    "surface"
+    "surface",
+    "metal"
   ],
   "peerDependencies": {
     "react": ">=17.0.0",
