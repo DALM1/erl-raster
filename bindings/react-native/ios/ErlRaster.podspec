@@ -41,10 +41,14 @@ Pod::Spec.new do |s|
   s.platforms        = { :ios => '16.4' }
   s.source           = { :git => package['repository']['url'], :tag => "v#{s.version}" }
 
-  s.source_files        = 'ErlRaster/**/*.{h,mm,m}'
-  s.public_header_files = 'ErlRaster/erl_raster.h', 'ErlRaster/erl_raster_view.h'
+  # Git installs are rooted at the repository; React Native path installs are rooted at this folder.
+  ios_roots = ['', 'bindings/react-native/ios/']
+  s.source_files = ios_roots.map { |root| "#{root}ErlRaster/**/*.{h,mm,m}" }
+  s.public_header_files = ios_roots.flat_map do |root|
+    ["#{root}ErlRaster/erl_raster.h", "#{root}ErlRaster/erl_raster_view.h"]
+  end
 
-  s.vendored_frameworks = 'erl_raster.xcframework'
+  s.vendored_frameworks = ios_roots.map { |root| "#{root}erl_raster.xcframework" }
 
   s.frameworks = 'Metal', 'QuartzCore', 'CoreGraphics', 'CoreVideo', 'IOSurface', 'UIKit', 'Foundation'
   s.libraries  = 'c++'
