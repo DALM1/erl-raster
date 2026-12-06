@@ -2,3 +2,7 @@
 Cargo.lock
 *.profraw
 .DS_Store
+
+# React Native Android intermediates are local build output, not package sources.
+/bindings/react-native/android/.gradle/
+/bindings/react-native/android/build/

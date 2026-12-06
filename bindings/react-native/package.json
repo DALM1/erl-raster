@@ -23,6 +23,8 @@
     "react-native.config.js",
     "erl_raster.h",
     "erl_raster_view.h",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
     "README.md"
   ],
   "keywords": [

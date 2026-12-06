@@ -256,14 +256,18 @@ mod imp {
                 touched += 1;
                 let ink = color.scaled(cov);
                 let inverse = 255 - cov;
-                *target.get_unchecked_mut(tail) =
-                    ink.r.saturating_add(mul_u8(*target.get_unchecked(tail), inverse));
-                *target.get_unchecked_mut(tail + 1) =
-                    ink.g.saturating_add(mul_u8(*target.get_unchecked(tail + 1), inverse));
-                *target.get_unchecked_mut(tail + 2) =
-                    ink.b.saturating_add(mul_u8(*target.get_unchecked(tail + 2), inverse));
-                *target.get_unchecked_mut(tail + 3) =
-                    ink.a.saturating_add(mul_u8(*target.get_unchecked(tail + 3), inverse));
+                *target.get_unchecked_mut(tail) = ink
+                    .r
+                    .saturating_add(mul_u8(*target.get_unchecked(tail), inverse));
+                *target.get_unchecked_mut(tail + 1) = ink
+                    .g
+                    .saturating_add(mul_u8(*target.get_unchecked(tail + 1), inverse));
+                *target.get_unchecked_mut(tail + 2) = ink
+                    .b
+                    .saturating_add(mul_u8(*target.get_unchecked(tail + 2), inverse));
+                *target.get_unchecked_mut(tail + 3) = ink
+                    .a
+                    .saturating_add(mul_u8(*target.get_unchecked(tail + 3), inverse));
             }
             index += 1;
             tail += CHANNELS;
@@ -278,7 +282,9 @@ mod imp {
     /// the cheapest way to get four bytes into four lanes without a gather.
     #[inline]
     unsafe fn widen4(word: u32) -> uint32x4_t {
-        vmovl_u16(vget_low_u16(vmovl_u8(vreinterpret_u8_u32(vdup_n_u32(word)))))
+        vmovl_u16(vget_low_u16(vmovl_u8(vreinterpret_u8_u32(vdup_n_u32(
+            word,
+        )))))
     }
 
     /// Widens the four bytes of one word into four sixteen-bit lanes.
@@ -440,10 +446,7 @@ mod imp {
         let mut index = 0usize;
         while index + 2 <= length {
             let at = index * CHANNELS;
-            let difference = tap_difference(
-                enters.as_ptr().add(at),
-                leaves.as_ptr().add(at),
-            );
+            let difference = tap_difference(enters.as_ptr().add(at), leaves.as_ptr().add(at));
             let first = add_difference(running, vget_low_s16(difference));
             let second = add_difference(first, vget_high_s16(difference));
             vst1_u8(
@@ -458,10 +461,7 @@ mod imp {
             let at = index * CHANNELS;
             let entering = (enters.as_ptr().add(at) as *const u32).read_unaligned();
             let leaving = (leaves.as_ptr().add(at) as *const u32).read_unaligned();
-            running = vaddq_u32(
-                running,
-                vsubq_u32(widen4(entering), widen4(leaving)),
-            );
+            running = vaddq_u32(running, vsubq_u32(widen4(entering), widen4(leaving)));
             store4(slots.as_mut_ptr().add(at), normalise4(running, magic));
             index += 1;
         }
@@ -532,8 +532,10 @@ mod imp {
         // pixels was tried and measured no faster, so the loop stops at four.
         while index + 4 <= length {
             let at = index * CHANNELS;
-            let leading =
-                vsubl_u8(vld1_u8(enters.as_ptr().add(at)), vld1_u8(leaves.as_ptr().add(at)));
+            let leading = vsubl_u8(
+                vld1_u8(enters.as_ptr().add(at)),
+                vld1_u8(leaves.as_ptr().add(at)),
+            );
             let trailing = vsubl_u8(
                 vld1_u8(enters.as_ptr().add(at + 8)),
                 vld1_u8(leaves.as_ptr().add(at + 8)),
@@ -564,8 +566,10 @@ mod imp {
             // pair is a signed sixteen-bit quantity however the two are ordered and the modular
             // result is the one the ordered thirty-two-bit subtraction produced. The pair is summed
             // before it reaches the running value so only one add sits on the chain.
-            let difference =
-                vsubl_u8(vld1_u8(enters.as_ptr().add(at)), vld1_u8(leaves.as_ptr().add(at)));
+            let difference = vsubl_u8(
+                vld1_u8(enters.as_ptr().add(at)),
+                vld1_u8(leaves.as_ptr().add(at)),
+            );
             let low = vget_low_u16(difference);
             let high = vget_high_u16(difference);
             let first = vadd_u16(running, low);
@@ -635,11 +639,7 @@ mod imp {
         let mut index = 0usize;
         while index + 8 <= count {
             let row16 = vmovl_u8(vld1_u8(row.as_ptr().add(index)));
-            let low = vmlal_n_u16(
-                vld1q_u32(sums.as_ptr().add(index)),
-                vget_low_u16(row16),
-                k,
-            );
+            let low = vmlal_n_u16(vld1q_u32(sums.as_ptr().add(index)), vget_low_u16(row16), k);
             let high = vmlal_n_u16(
                 vld1q_u32(sums.as_ptr().add(index + 4)),
                 vget_high_u16(row16),
@@ -657,12 +657,7 @@ mod imp {
 
     /// Normalises the running sums into a whole output row.
     #[inline]
-    unsafe fn normalise_row(
-        sums: &[u32],
-        out: &mut [u8],
-        divisor: &TapDivisor,
-        magic: uint32x4_t,
-    ) {
+    unsafe fn normalise_row(sums: &[u32], out: &mut [u8], divisor: &TapDivisor, magic: uint32x4_t) {
         let count = out.len();
         let mut index = 0usize;
         while index + 8 <= count {
@@ -690,10 +685,7 @@ mod imp {
         let count = out.len();
         let mut index = 0usize;
         while index + 8 <= count {
-            let difference = tap_difference(
-                enters.as_ptr().add(index),
-                leaves.as_ptr().add(index),
-            );
+            let difference = tap_difference(enters.as_ptr().add(index), leaves.as_ptr().add(index));
             let low = add_difference(
                 vld1q_u32(sums.as_ptr().add(index)),
                 vget_low_s16(difference),
@@ -729,10 +721,7 @@ mod imp {
     /// loses only bits the final narrowing would have dropped anyway, so the byte is the one the wide
     /// form produces.
     #[inline]
-    unsafe fn normalise8_narrow<const S: i32>(
-        biased: uint16x8_t,
-        magic: uint16x8_t,
-    ) -> uint8x8_t {
+    unsafe fn normalise8_narrow<const S: i32>(biased: uint16x8_t, magic: uint16x8_t) -> uint8x8_t {
         let low = vshrn_n_u32::<S>(vmull_u16(vget_low_u16(biased), vget_low_u16(magic)));
         let high = vshrn_n_u32::<S>(vmull_high_u16(biased, magic));
         vshrn_n_u16::<8>(vcombine_u16(low, high))
@@ -1156,6 +1145,8 @@ mod imp {
     /// normalises it change. Every position is the identical byte because a blur's sums are bounded by
     /// `255 * count + count / 2`, which a tap count under 182 keeps inside sixteen bits, and there the
     /// narrow divisor returns exactly the byte the wide one does.
+    // Keep the validated plane layout and precomputed divisor explicit at this low-level kernel boundary.
+    #[allow(clippy::too_many_arguments)]
     unsafe fn box_vertical_narrow<const S: i32>(
         source: &[u8],
         source_stride: usize,
@@ -1180,11 +1171,7 @@ mod imp {
         // either way, so the bytes are identical.
         let mut sums = vec![divisor.half(); row_bytes];
         if radius <= last {
-            mla16(
-                &mut sums,
-                &source[..row_bytes],
-                (radius + 1) as u8,
-            );
+            mla16(&mut sums, &source[..row_bytes], (radius + 1) as u8);
             for tap in 1..=radius {
                 let at = tap as usize * source_stride;
                 accumulate16(&mut sums, &source[at..at + row_bytes]);
@@ -1323,6 +1310,8 @@ mod imp {
     /// columns is composited together on sixteen-bit lanes, which needs both samples in hand first, so
     /// this stops at the sample and the paired step finishes both pixels over the backdrop in one pass.
     #[inline]
+    // Keep row weights and the SIMD rounding lane explicit to avoid repacking them per sample.
+    #[allow(clippy::too_many_arguments)]
     unsafe fn bilinear_sample(
         source: &[u8],
         top: usize,
@@ -1369,7 +1358,10 @@ mod imp {
         // The reference's clamp onto 255 is not applied here. The lanes leave at up to 510, and the
         // saturating narrowing at the store reduces them to 255 exactly as the clamp would, so folding
         // the clamp into the store is one fewer dependent instruction between the blend and the byte.
-        store4(at, vaddq_u32(sampled, mul_u8_lanes(backdrop, inverse_alpha)));
+        store4(
+            at,
+            vaddq_u32(sampled, mul_u8_lanes(backdrop, inverse_alpha)),
+        );
     }
 
     /// Byte indices that spread two pixels' alpha bytes across the two halves of one group.
@@ -1477,7 +1469,8 @@ mod imp {
             let sampled = vcombine_u16(vmovn_u32(low), vmovn_u32(high));
             // The table spreads the two alphas over the two halves before the complement is taken, so
             // each channel is attenuated by its own pixel's alpha and not by its own value.
-            let alpha = vreinterpretq_u16_u8(vqtbl1q_u8(vreinterpretq_u8_u16(sampled), alpha_lanes));
+            let alpha =
+                vreinterpretq_u16_u8(vqtbl1q_u8(vreinterpretq_u8_u16(sampled), alpha_lanes));
             let inverse_alpha = vsubq_u16(byte_ceiling, alpha);
             let backdrop = vmovl_u8(vld1_u8(at));
             let product = vmulq_u16(backdrop, inverse_alpha);

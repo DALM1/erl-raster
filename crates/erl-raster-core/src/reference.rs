@@ -50,8 +50,7 @@ pub fn blend_span_row(
     debug_assert!(coverage.len() >= len);
     debug_assert!(offset + len * CHANNELS <= target.len());
     let mut touched = 0u64;
-    for index in 0..len {
-        let cov = coverage[index];
+    for (index, &cov) in coverage.iter().take(len).enumerate() {
         if cov == 0 {
             // Fully transparent coverage is the common case on the edges of a glyph and the only
             // case where a read-modify-write cycle can be skipped outright.
@@ -289,11 +288,7 @@ pub fn resample(target: &mut Surface, op: &ResampleOp) -> Result<u64> {
 /// and is the only place it is resolved. The two kernels that can walk a row therefore cannot disagree
 /// about where a pixel samples from; they can only differ in how they evaluate the same blend, and
 /// [`bilinear_row_scalar`] is the definition the vectorised one has to reproduce.
-pub fn resample_with<F>(
-    target: &mut Surface,
-    op: &ResampleOp,
-    bilinear_row: F,
-) -> Result<u64>
+pub fn resample_with<F>(target: &mut Surface, op: &ResampleOp, bilinear_row: F) -> Result<u64>
 where
     F: Fn(&[u8], usize, usize, &[HorizontalPlan], i32, i32, &mut [u8]),
 {
@@ -343,7 +338,9 @@ where
                     (region.y + row as i32) as usize * target_stride + region.x as usize * CHANNELS;
                 let target_slice = &mut target_data[target_row..target_row + width_bytes];
 
-                for (slice, &fixed_x) in target_slice.chunks_exact_mut(CHANNELS).zip(fixed_xs.iter()) {
+                for (slice, &fixed_x) in
+                    target_slice.chunks_exact_mut(CHANNELS).zip(fixed_xs.iter())
+                {
                     let sampled = sample_nearest(
                         source_data,
                         source_stride,
@@ -353,7 +350,12 @@ where
                         fixed_y,
                     );
                     let composited = sampled.over(read_pixel(slice, 0));
-                    slice.copy_from_slice(&[composited.r, composited.g, composited.b, composited.a]);
+                    slice.copy_from_slice(&[
+                        composited.r,
+                        composited.g,
+                        composited.b,
+                        composited.a,
+                    ]);
                     written += 1;
                 }
             }

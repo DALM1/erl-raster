@@ -151,12 +151,12 @@ fn glyph_run(target: Size, count: u32) -> GlyphRun {
     let mut run = GlyphRun::new(Color::from_straight(238, 240, 246, 255));
 
     let atlas_size = (count as usize).min(ATLAS_LEN);
-    for index in 0..atlas_size {
+    for (index, &position) in positions.iter().take(atlas_size).enumerate() {
         let mask = synthetic_mask(index as u32, GLYPH_SIZE);
-        run.place(mask, positions[index]);
+        run.place(mask, position);
     }
-    for index in atlas_size..positions.len() {
-        run.reuse(index % atlas_size, positions[index])
+    for (index, &position) in positions.iter().enumerate().skip(atlas_size) {
+        run.reuse(index % atlas_size, position)
             .expect("the index is taken modulo the atlas length, so the mask is always placed");
     }
 

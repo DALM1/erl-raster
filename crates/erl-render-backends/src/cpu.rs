@@ -306,7 +306,9 @@ mod tests {
         let mut vector_target = Surface::filled(target, backdrop).expect("fits");
 
         scalar.execute(&batch, &mut reference_target).expect("runs");
-        vectorised.execute(&batch, &mut vector_target).expect("runs");
+        vectorised
+            .execute(&batch, &mut vector_target)
+            .expect("runs");
 
         assert_eq!(
             reference_target.checksum(),
